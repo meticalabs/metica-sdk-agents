@@ -21,12 +21,12 @@ The rules below follow package version 2.2.1.
 |---|---|---|
 | 1 | Both routes ship in one build and the route is picked at runtime from `ABAssignment.Current.RunMetica`. A compile-time split (`#if`) is not an AB test. | One build has to serve both groups, and the kill switch has to work without a release. |
 | 2 | `ABAssignment.Initialize(new ABAssignmentOptions(appId, apiKey))` runs once at app start, before the first scene, with the same app id and API key MeticaSDK gets. A game on a dedicated cluster sets the same `CustomDomain` it gives MeticaSDK. | Events queue on the device until `Initialize` and are sent to Metica by the package itself, for both groups. |
-| 3 | The group is decided by the first read of `ABAssignment.Current`, the first `TagPlacement`, or the first `ReportAdsInit`. None of them may run at app start: they run when the game starts ads, after the Remote Config result was reported. | A read before the Firebase value arrives leaves the whole session unassigned. Once decided, the group is fixed for the session, so later reads of `Current` are safe. `ABAssignment.UserId` and `TryGetCurrent` are safe at any time. |
+| 3 | The group is decided by the first read of `ABAssignment.Current`, the first `TagPlacement`, or the first `ReportAdsInit`. None of them may run at app start: they run when the game starts ads, after the Remote Config result was reported. A first read reached only after the game's consent flow completes counts as ads start, even when the chain begins in a `RuntimeInitializeOnLoadMethod` and the consent step completes without a user action on later launches. Another asynchronous step alone (a frame wait, an awaited Firebase init) does not count. | A read before the Firebase value arrives leaves the whole session unassigned. Once decided, the group is fixed for the session, so later reads of `Current` are safe. `ABAssignment.UserId` and `TryGetCurrent` are safe at any time. |
 | 4 | Automatic mode: the game reports every Remote Config outcome with `ReportRemoteConfig` (fetch failed, activation failed, success), passes the `metica_assignment` value only when its source is the server, and sets no in-app default for it. | The package has no Firebase dependency; it only learns the value from this call. An in-app default would assign players from a value nobody published. A failure before the fetch starts needs no report: the package records a timeout itself. |
-| 5 | `RunMetica == true` starts MeticaSDK only (it sets the MAX user id and starts MAX itself). `RunMetica == false` starts the game's own MAX code only. Unassigned players and a kill switch set to off also run the game's own MAX code. | Starting both double-initializes MAX. And when MAX is already initialised, MeticaSDK returns before it sets the MAX user id (`ApplovinInitializer`, native SDK 2.6.0, Android and iOS). |
+| 5 | `RunMetica == true` starts the MeticaSDK ads init only (it sets the MAX user id and starts MAX itself). `RunMetica == false` starts the game's own MAX code only. Unassigned players and a kill switch set to off also run the game's own MAX code. An analytics-only MeticaSDK init (`MeticaSdk.InitializeAnalytics`, or `MeticaSdk.Initialize` with a `null` `MeticaMediationInfo`) may run for every player before the decision: it does not start MAX. | Starting both double-initializes MAX. And when MAX is already initialised, MeticaSDK returns before it sets the MAX user id (`ApplovinInitializer`, native SDK 2.6.0, Android and iOS). |
 | 6 | Every user id given to MeticaSDK or MAX is known to the package (see "The user id rule"). | Ad revenue is matched to a player's group through this id. |
 | 7 | Each route reports `ReportAdsInit(AdsInitStage.Started)` just before it starts its ad SDK, then exactly one of `Succeeded` or `Failed`. A route that skips its ad SDK on a low-memory device reports `SkippedLowMemory` instead; one later `Started` plus one outcome may still follow. The Metica route passes MeticaSDK's own group and forced-holdout flag with `Succeeded`. | It tells Metica whether ads started on each route, and how long that took. |
-| 8 | Every placement string that reaches an ad SDK goes through `ABAssignment.TagPlacement`, on both routes: interstitial and rewarded shows, and the banner / MRec placement right after the ad view is created (on the Metica route again after every re-create). | The tag (`metica\|`, `baseline\|`, `unassigned\|`) lets every revenue report be split by group. |
+| 8 | Every placement string that reaches an ad SDK goes through `ABAssignment.TagPlacement`, on both routes: interstitial and rewarded shows, and the banner / MRec placement right after the ad view is created (on the Metica route again after every re-create). A show call with no placement argument, and a banner / MRec the game creates with no placement setter, get `ABAssignment.TagPlacement(null)` (tagged `<group>\|none`). | The tag (`metica\|`, `baseline\|`, `unassigned\|`) lets every revenue report be split by group. It is the only split that works without a user id. |
 | 9 | `Initialize`, `ReportRemoteConfig`, `ReportAdsInit`, `SetConsentStatus`, `ReportCustomId`, `SetAssignmentMode`, `ReportClientAssignment` and the first read of `Current` run on the Unity main thread. | Off the main thread the call is logged as an error and ignored. A MAX init callback can arrive off the main thread, so its result is reported after marshalling back. Reporting after an `await` that started on the main thread, on a task the callback completes, is one accepted way. |
 | 10 | A game with its own GDPR prompt calls `ABAssignment.SetConsentStatus` with the player's answer. | The answer is sent with every event. It is not the TCF / UMP ad consent. |
 
@@ -44,8 +44,10 @@ The package must know every user id the ad stack uses.
 
 Two more constraints apply to every case:
 
-- MeticaSDK takes the user id from the first init of the process, `MeticaSdk.InitializeAnalytics` included; a later `MeticaInitConfig` with another id is ignored (Unity `MeticaSdk.cs`, Android `MeticaSdk.kt` at native 2.6.0). Every `MeticaInitConfig` in the game gets the same id.
-- MeticaSDK keys its trial / holdout draw on the user id. In a shipped game that already passes its own id to `MeticaInitConfig`, switching to `ABAssignment.UserId` gives every existing player a new Metica user and a new draw. A shipped game that passes `null` today has the same effect on any explicit id, because MeticaSDK persisted the id it generated (Android `MeticaInitConfig.kt`, iOS `UserIdManager.swift` Keychain, native 2.6.0). That switch is the user's decision, never a default.
+- MeticaSDK takes the user id from the first init of the process, `MeticaSdk.InitializeAnalytics` included; a later `MeticaInitConfig` with another id is ignored (Unity `MeticaSdk.cs`; Android `MeticaSdk.kt` and iOS `MeticaSdk.swift` at native 2.6.0). Every `MeticaInitConfig` in the game gets the same id.
+- Metica assigns trial / holdout per user id: the backend picks the group from the id MeticaSDK sends, and the test ids `metica-force-test` and `metica-force-holdout` select a group by id alone. In a shipped game, a new id therefore makes every existing player a new Metica user with a new draw.
+  This holds for a game that passes its own id today, and for one that passes `null`: MeticaSDK reuses the id it generated on the same device (Android 2.5.x derives it from `ANDROID_ID` and the app id, Android 2.6.0 also persists it in `MeticaInitConfig.kt`, iOS 2.6.0 keeps it in the Keychain in `UserIdManager.swift`).
+  Whether a shipped game switches is the user's decision, never a default.
 
 Observed on a device (MeticaSDK 2.45.6, AppLovin MAX Android SDK 13.6.4):
 
@@ -55,7 +57,8 @@ Observed on a device (MeticaSDK 2.45.6, AppLovin MAX Android SDK 13.6.4):
 
 ## Code shapes
 
-`<AdsUserId>` is `ABAssignment.UserId`, or the game's own id expression when the user chose one.
+`<AdsUserId>` is the id both SDKs get: `ABAssignment.UserId`, or the game's own id expression when it is a stable id ("The user id rule").
+`<GameId>` is the game's own id expression, stable or not.
 All shapes need `using AB.Assignment;`.
 
 App start, before the first scene:
@@ -120,12 +123,17 @@ MeticaSdk.Ads.ShowInterstitial(adUnitId, tagged);           // Metica route (rew
 MaxSdk.ShowInterstitial(adUnitId, tagged);                  // MAX route (rewarded: ShowRewardedAd)
 MeticaSdk.Ads.SetBannerPlacement(adUnitId, ABAssignment.TagPlacement("banner"));   // after CreateBanner
 MaxSdk.SetBannerPlacement(adUnitId, ABAssignment.TagPlacement("banner"));          // after CreateBanner
+// MRec: MeticaSdk.Ads.SetMrecPlacement after CreateMrec, MaxSdk.SetMRecPlacement after CreateMRec.
+// The game passed no placement, or set none on a banner / MRec:
+MeticaSdk.Ads.ShowInterstitial(adUnitId, ABAssignment.TagPlacement(null));
+MaxSdk.SetBannerPlacement(adUnitId, ABAssignment.TagPlacement(null));             // after CreateBanner
 ```
 
-The game's own id, when it has one:
+The game's own id, when it has one (main thread; the label is optional):
 
 ```csharp
-ABAssignment.ReportCustomId(<AdsUserId>, "player_id");      // any time on the main thread; the label is optional
+ABAssignment.ReportCustomId(<GameId>, "player_id");   // stable id: next to the ads-start read
+                                                      // id that appears later: where <GameId> first exists
 ```
 
 ## What stays with the user

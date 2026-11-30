@@ -992,6 +992,8 @@ Prompt-class fixes pause the run and ask; they never silently substitute.
 
 When the autofix loop **cleared all FAILs** (validator now PASS), report normally (below) and note any autofixes applied (read from `.metica-integration.log`).
 
+When the only FAILs left are `ab_assignment_*` rows, report normally (below), but lead with `AB ASSIGNMENT WIRING INCOMPLETE: the MeticaSDK integration passed; run /metica-sdk-agents:ab-assignment to fix the rows below.` and list those rows. Print no rollback hint, and still end with a non-zero status: the build is not ready while the AB test is wired wrong.
+
 When the loop **gave up** — a `surface`-class FAIL other than an `ab_assignment_*` row remained, or 3 iterations were exhausted — lead with the rollback command **as a hint** (state which of the two reasons applied). The integrator **never runs `git reset --hard` itself**; it only prints the command for the user to run:
 
 ```

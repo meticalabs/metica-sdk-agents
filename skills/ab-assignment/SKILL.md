@@ -55,11 +55,11 @@ Take each line you add from its "Code shapes" section.
 Read the game code and record each finding with its `file:line`:
 
 - **Route decision.** Either a `MeticaAdService.UseMetica` switch (the integrator's switchable output) and the place the bootstrap reads it, or a branch the studio wrote between the MeticaSDK init and the MAX init, with the value that drives it.
-- **Ads start.** The method that starts ads, and what calls it. Note when it runs at app start (`Awake` / `Start` of the first scene, a `RuntimeInitializeOnLoadMethod`).
+- **Ads start.** The method that starts ads, and what calls it. Note when it runs at app start as rule 3 of the reference defines it: synchronously in startup code (`Awake` / `Start` of the first scene, a `RuntimeInitializeOnLoadMethod`) with no consent flow before it. A chain that reaches ads start only after the consent flow completes is not app start.
 - **Package calls already present.** `ABAssignment.Initialize`, `ReportRemoteConfig`, `Current` / `TryGetCurrent`, `ReportAdsInit`, `TagPlacement`, `ReportCustomId`.
 - **Remote Config.** Where the game fetches and activates Remote Config, and whether its in-app defaults (`SetDefaultsAsync`) include `metica_assignment`.
 - **User ids.** Every `MeticaInitConfig` with its third argument (a game can have two: an analytics-only `MeticaSdk.InitializeAnalytics` at startup and the ads init later, and the first init's id wins), and every `MaxSdk.SetUserId` call.
-- **Placements.** Every placement argument passed to a show call and every banner / MRec placement setter, on both routes.
+- **Placements.** Every show call with its placement argument or the lack of one, and every banner / MRec create with its placement setter or the lack of one, on both routes.
 - **Assembly definition.** The `.asmdef` that owns the files you will edit, if there is one.
 - **The game's own GDPR prompt**, if it has one. This is for the report only.
 
@@ -70,7 +70,7 @@ Grep finds candidates; Read the surrounding lines to confirm each one is live co
 Show the findings, then the edits you will make, each as file plus kind of change. Prefer plan mode when it is available.
 Raise these before asking for approval:
 
-- Ads start at app start: the group would be decided before Remote Config answers. Moving the ads start is the user's decision.
+- Ads start at app start (rule 3 of the reference): the group would be decided before Remote Config answers. Moving the ads start is the user's decision.
 - No Remote Config fetch in the game: the package cannot learn the value. The package ships a ready fetch in its "Basic integration" sample.
 - Another value already decides the route (a remote flag, another A/B test): the package has to be the only thing that decides it. The package's own `SetDebugOverride` is a development tool and does not count.
 - `MaxSdk.SetUserId` already called with an id that is not the one on the Metica route.
@@ -87,7 +87,8 @@ MeticaSDK and MAX must get the same user id, and the package must know it.
      ABAssignment.ReportCustomId as a link (type the C# expression)
 ```
 
-- **Default.** Option 1 is the default only when Step 2 found no `MeticaInitConfig` yet. When the game already passes an id to MeticaSDK, ask with no default and state in the plan what a switch does in a shipped game: MeticaSDK keys its trial / holdout draw on the user id, so a new id makes every existing player a new Metica user with a new draw. A non-null own id is kept only by option 2 with that same expression. A `null` or empty id today means MeticaSDK generated and persisted its own id, which no option keeps in automatic mode (see "The user id rule").
+- **Shipped first.** Ask whether a build with MeticaSDK has already shipped to players; the code cannot tell.
+- **Default.** When nothing has shipped, option 1 is the default. When a build has shipped, ask with no default and state in the plan what a switch does: Metica assigns trial / holdout per user id, so a new id makes every existing player a new Metica user with a new draw ("The user id rule"). An own id the game passes to MeticaSDK today is kept only by option 2 with that same expression. A `null` or empty id today means MeticaSDK uses an id it generated on the device, which no option keeps in automatic mode.
 - **Option 2 follow-up.** Ask whether the id exists synchronously when ads start on every launch, a fresh install included, and whether it ever changes. Option 2 holds only when it always exists and never changes; otherwise offer option 3.
 - **Package version.** Offer options 2 and 3 only when the installed package source defines `ReportCustomId` (grep the package folder or the copied sources; the version string is not reliable, since tag v2.2.0 still says 2.1.0). Otherwise say that the own-id case needs the upgrade first.
 
@@ -114,8 +115,8 @@ Make each edit with the shapes from the reference, skip what Step 2 found alread
    - With a branch the studio wrote: read `ABAssignment.Current.RunMetica` once into a local at the ads start and branch on that.
 4. **Metica route.** Pass the chosen user id to every `MeticaInitConfig`, the analytics-only one included (`ABAssignment.UserId`, or the `UserId` of an `AssignmentResult` the code already holds: it is the same id). Report `AdsInitStage.Started` just before the MeticaSDK init, and the outcome with the SmartFloors group and forced-holdout flag once init returns.
 5. **MAX route.** Call `MaxSdk.SetUserId` with the same id before `MaxSdk.InitializeSdk()`. Report `AdsInitStage.Started` before the init and the outcome from the game's `OnSdkInitializedEvent` handler, back on the main thread.
-6. **Placements.** Pass every placement through `ABAssignment.TagPlacement` on both routes, and set the tagged banner / MRec placement after each create.
-7. **Own id.** With option 2, add the `ReportCustomId` call next to the ads-start read. With option 3, add it on the main thread where the game's id first exists.
+6. **Placements.** Pass every placement through `ABAssignment.TagPlacement` on both routes, and pass `ABAssignment.TagPlacement(null)` to a show call that has no placement argument. Set the tagged banner / MRec placement after each create, and add a setter with `ABAssignment.TagPlacement(null)` where the game sets none.
+7. **Own id.** With option 2 or 3, add the `ReportCustomId(<GameId>)` shape: next to the ads-start read for option 2, and on the main thread where the game's id first exists for option 3.
 
 When an edited file compiles into an assembly definition, add `AB.Assignment` to that asmdef's references. Code in `Assembly-CSharp` needs nothing.
 
@@ -145,7 +146,7 @@ In check-only mode this step is the result.
   - `Group metica, route metica, ...` or `Group baseline, route own, ...`
   - `Sent <n> event(s) to Metica (HTTP 202, ...)`
   - ad placements that start with `metica|` or `baseline|`
-- **Check the MAX user id on a device, on both routes.** The validator cannot see a write made by a compiled plugin. With MAX verbose logging on (`MaxSdk.SetVerboseLogging(true)`), `adb logcat -s AppLovinSdk | grep setUserIdentifier` shows `[AppLovinSdkSettings] setUserIdentifier(userIdentifier=<id>)`. Both groups show the chosen id, and no later line overwrites it.
+- **Check the MAX user id on an Android device, on both routes.** The validator cannot see a write made by a compiled plugin. `adb logcat -s AppLovinSdk | grep setUserIdentifier` shows `[AppLovinSdkSettings] setUserIdentifier(userIdentifier=<id>)` without verbose logging. Both groups show the chosen id, and no later line overwrites it. This check has no iOS equivalent here.
 - **Undo:** `git reset --hard pre-ab-assignment`, when Step 4 created the tag. Print it as a hint; never run it.
 
 ## Hard rules
