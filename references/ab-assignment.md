@@ -59,7 +59,7 @@ Observed on a device (MeticaSDK 2.45.6, AppLovin MAX Android SDK 13.6.4):
 
 `<AdsUserId>` is the id both SDKs get: the game's own id expression when it is a stable id ("The user id rule"), otherwise `ABAssignment.UserId`.
 `<GameId>` is the game's own id expression, stable or not.
-All shapes need `using AB.Assignment;`.
+All shapes need `using AB.Assignment;`. `MaxSdk` and `MaxSdkCallbacks` sit in the global namespace and need no `using`.
 
 App start, before the first scene:
 
@@ -114,6 +114,16 @@ MaxSdk.InitializeSdk();
 if (configuration.IsSuccessfullyInitialized) ABAssignment.ReportAdsInit(AdsInitStage.Succeeded);
 else ABAssignment.ReportAdsInit(AdsInitStage.Failed, "MAX failed to initialize");
 ```
+
+When a studio wrapper package (under `Packages/` or `Library/PackageCache/`) calls `MaxSdk.InitializeSdk()`, the same lines go in game code around the call into the wrapper, and the wrapper stays unchanged:
+
+```csharp
+MaxSdk.SetUserId(<AdsUserId>);                              // before the wrapper starts MAX
+ABAssignment.ReportAdsInit(AdsInitStage.Started);
+bool initialized = await StudioAds.StartMax();              // the wrapper's method that calls MaxSdk.InitializeSdk()
+```
+
+When the wrapper starts MAX before any game code runs (from its own `RuntimeInitializeOnLoadMethod`), no game-code line can come first: the wrapper's owner changes the wrapper.
 
 Placements, on both routes:
 

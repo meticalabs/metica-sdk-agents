@@ -126,14 +126,14 @@ Use this when your project has Metica's [AB Assignment package](https://github.c
 
 Or just ask: "wire AB Assignment", "check my AB Assignment integration".
 
-The skill needs both routes in the code: the MeticaSDK integration and your original MAX path. If you have not integrated MeticaSDK yet, run the integrator first; with the package installed it keeps your MAX path.
+The skill needs both routes in the code: the MeticaSDK integration and your original MAX path. Either can start inside your studio's own ad package (under `Packages/` or `Library/PackageCache/`); the skill reads that package but only edits your game code. If you have not integrated MeticaSDK yet, run the integrator first; with the package installed it keeps your MAX path.
 
 What it does, after showing you a plan and taking one approval:
 
 - sets the route from `ABAssignment.Current.RunMetica` when ads start;
 - gives MeticaSDK and MAX the same user id: your own player id when it exists before the first MeticaSDK init and never changes, reported with `ReportCustomId`, otherwise `ABAssignment.UserId` (an own id that appears later is reported as a link only). A live game keeps the id it already gives MeticaSDK;
 - adds `ReportRemoteConfig` to your existing Remote Config fetch, and `ReportAdsInit` and `TagPlacement` on both routes;
-- runs the validator and reports its `ab_assignment_*` rules.
+- runs the validator and reports its `ab_assignment_*` rules, with a table of where each route starts its SDK and which user id each SDK gets.
 
 Ask it to "check" and it only reads the code and reports. Publishing the `metica_assignment` Remote Config parameter stays with you. The rules it applies are in [`references/ab-assignment.md`](references/ab-assignment.md).
 
