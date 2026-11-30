@@ -408,7 +408,7 @@ If more than one is present (e.g. both UMP and `MaxCmpService`), report the one 
 
 #### Signal 6 - `ab_assignment` (the AB Assignment package)
 
-Check whether the AB Assignment package is installed, using "Detecting the package" in `references/ab-assignment.md`, and record `present` (with the version pinned in `Packages/manifest.json`), `legacy` or `absent`.
+Check whether the AB Assignment package is installed, using "Detecting the package" in `references/ab-assignment.md`, and record `present` (with the version pinned in `Packages/manifest.json`, or `embedded` when there is no pin), `legacy` or `absent`.
 
 The package splits players between MeticaSDK and the game's own MAX code, so the Baseline group needs the original Max path.
 When the package is present and `HAS_MAX=true`, `MAX_MODE` is `switchable`: a rewrite that removes the Max calls breaks the test.
@@ -984,7 +984,7 @@ Run the loop on `status: FAIL`, **max 3 iterations**:
 
 4. **Log every action** (applied or refused) to the checkpoint log (`$PROJECT/.metica-integration.log`), one line each, so the user can audit the loop afterward.
 
-5. Re-invoke `@agent-unity-validator` (fresh subagent context) and repeat. **Stop and fall back to the Step 7 rollback hint** when any `surface`-class FAIL remains, or after 3 iterations still produce FAILs (prevents an infinite loop if a fix introduces a new failure).
+5. Re-invoke `@agent-unity-validator` (fresh subagent context) and repeat. **Stop and fall back to the Step 7 rollback hint** when any `surface`-class FAIL other than an `ab_assignment_*` row remains, or after 3 iterations still produce FAILs (prevents an infinite loop if a fix introduces a new failure). When the only FAILs left are `ab_assignment_*` rows, stop without the rollback hint.
 
 Prompt-class fixes pause the run and ask; they never silently substitute.
 
@@ -992,7 +992,7 @@ Prompt-class fixes pause the run and ask; they never silently substitute.
 
 When the autofix loop **cleared all FAILs** (validator now PASS), report normally (below) and note any autofixes applied (read from `.metica-integration.log`).
 
-When the loop **gave up** — a `surface`-class FAIL remained, or 3 iterations were exhausted — lead with the rollback command **as a hint** (state which of the two reasons applied). The integrator **never runs `git reset --hard` itself**; it only prints the command for the user to run:
+When the loop **gave up** — a `surface`-class FAIL other than an `ab_assignment_*` row remained, or 3 iterations were exhausted — lead with the rollback command **as a hint** (state which of the two reasons applied). The integrator **never runs `git reset --hard` itself**; it only prints the command for the user to run:
 
 ```
 VALIDATION FAILED (<surface-class issues remain | autofix exhausted 3 iterations>). Rollback (run this yourself if you want to revert):

@@ -131,7 +131,7 @@ The skill needs both routes in the code: the MeticaSDK integration and your orig
 What it does, after showing you a plan and taking one approval:
 
 - sets the route from `ABAssignment.Current.RunMetica` when ads start;
-- gives MeticaSDK and MAX the same user id (`ABAssignment.UserId`, or your own player id reported with `ReportCustomId`);
+- gives MeticaSDK and MAX the same user id: `ABAssignment.UserId`, or your own player id when it exists before ads start and never changes, reported with `ReportCustomId` (a later id is reported as a link only). In a live game it asks before changing the id MeticaSDK already uses;
 - adds `ReportRemoteConfig` to your existing Remote Config fetch, and `ReportAdsInit` and `TagPlacement` on both routes;
 - runs the validator and reports its `ab_assignment_*` rules.
 
