@@ -37,8 +37,8 @@ The agents leave the game's own split untouched in this mode.
 
 The package must know every user id the ad stack uses.
 
-- **The game has no stable player id of its own:** pass `ABAssignment.UserId` to `MeticaInitConfig` on the Metica route and to `MaxSdk.SetUserId` (before `MaxSdk.InitializeSdk`) on the MAX route. `AssignmentResult.UserId` (for example `ABAssignment.Current.UserId`) is the same value.
-- **The game has its own stable player id:** pass that same id on both routes, and report it with `ABAssignment.ReportCustomId(id)`. The id qualifies only when it exists before ads start on every launch, a fresh install included, and never changes.
+- **The game has its own stable player id:** keep it. Pass that same id to `MeticaInitConfig` on the Metica route and to `MaxSdk.SetUserId` (before `MaxSdk.InitializeSdk`) on the MAX route, and report it with `ABAssignment.ReportCustomId(id)` on every launch, with exactly the string the SDKs get. Revenue is then matched to the group through that mapping, and the package sends it once per session without storing it. The id qualifies only when it exists before the first MeticaSDK init of every launch (an analytics-only init included), a fresh install included, never changes, and is at most 200 characters.
+- **The game has no stable player id of its own:** pass `ABAssignment.UserId` on both routes. `AssignmentResult.UserId` (for example `ABAssignment.Current.UserId`) is the same value.
 - **The game's own id appears later, or can change:** both SDKs keep `ABAssignment.UserId`, and the game id is reported with `ReportCustomId` as a link once it exists. Never switch the SDK id on a later session: to MeticaSDK that is a new user.
 - **Client-managed mode:** the id is reported with `ReportClientAssignment(group, providerUserId)` instead. On the Metica route a `null` user id is acceptable there only because `MeticaInitResponse.UserId` is reported once init returns.
 
@@ -47,7 +47,7 @@ Two more constraints apply to every case:
 - MeticaSDK takes the user id from the first init of the process, `MeticaSdk.InitializeAnalytics` included; a later `MeticaInitConfig` with another id is ignored (Unity `MeticaSdk.cs`; Android `MeticaSdk.kt` and iOS `MeticaSdk.swift` at native 2.6.0). Every `MeticaInitConfig` in the game gets the same id.
 - Metica assigns trial / holdout per user id: the backend picks the group from the id MeticaSDK sends, and the test ids `metica-force-test` and `metica-force-holdout` select a group by id alone. In a shipped game, a new id therefore makes every existing player a new Metica user with a new draw.
   This holds for a game that passes its own id today, and for one that passes `null`: MeticaSDK reuses the id it generated on the same device (Android 2.5.x derives it from `ANDROID_ID` and the app id, Android 2.6.0 also persists it in `MeticaInitConfig.kt`, iOS 2.6.0 keeps it in the Keychain in `UserIdManager.swift`).
-  Whether a shipped game switches is the user's decision, never a default.
+  A shipped game that gives MeticaSDK its own id keeps it; switching needs agreement with Metica. A shipped game that passes `null` cannot keep the generated id in automatic mode, so any explicit id is a switch: the user's decision, never a default.
 
 Observed on a device (MeticaSDK 2.45.6, AppLovin MAX Android SDK 13.6.4):
 
@@ -57,7 +57,7 @@ Observed on a device (MeticaSDK 2.45.6, AppLovin MAX Android SDK 13.6.4):
 
 ## Code shapes
 
-`<AdsUserId>` is the id both SDKs get: `ABAssignment.UserId`, or the game's own id expression when it is a stable id ("The user id rule").
+`<AdsUserId>` is the id both SDKs get: the game's own id expression when it is a stable id ("The user id rule"), otherwise `ABAssignment.UserId`.
 `<GameId>` is the game's own id expression, stable or not.
 All shapes need `using AB.Assignment;`.
 
@@ -132,7 +132,7 @@ MaxSdk.SetBannerPlacement(adUnitId, ABAssignment.TagPlacement(null));           
 The game's own id, when it has one (main thread; the label is optional):
 
 ```csharp
-ABAssignment.ReportCustomId(<GameId>, "player_id");   // stable id: next to the ads-start read
+ABAssignment.ReportCustomId(<GameId>, "player_id");   // stable id: on every launch, next to the ads-start read
                                                       // id that appears later: where <GameId> first exists
 ```
 

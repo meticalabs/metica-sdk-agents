@@ -87,9 +87,11 @@ MeticaSDK and MAX must get the same user id, and the package must know it.
      ABAssignment.ReportCustomId as a link (type the C# expression)
 ```
 
-- **Shipped first.** Ask whether a build with MeticaSDK has already shipped to players; the code cannot tell.
-- **Default.** When nothing has shipped, option 1 is the default. When a build has shipped, ask with no default and state in the plan what a switch does: Metica assigns trial / holdout per user id, so a new id makes every existing player a new Metica user with a new draw ("The user id rule"). An own id the game passes to MeticaSDK today is kept only by option 2 with that same expression. A `null` or empty id today means MeticaSDK uses an id it generated on the device, which no option keeps in automatic mode.
-- **Option 2 follow-up.** Ask whether the id exists synchronously when ads start on every launch, a fresh install included, and whether it ever changes. Option 2 holds only when it always exists and never changes; otherwise offer option 3.
+Never replace a game's own id with `ABAssignment.UserId` by default. Pick the default from what the game has:
+
+- **The game has its own player id.** Ask whether it exists before the first MeticaSDK init of every launch (an analytics-only init included), a fresh install included, and whether it ever changes. When it always exists and never changes, option 2 is the default; otherwise option 3 is.
+- **The game already gives MeticaSDK its own id, in a build that has shipped.** Keeping that id (option 2 with the same expression) is the default. Say in the plan that any other id makes every existing player a new Metica user with a new trial / holdout draw ("The user id rule"), so a switch needs agreement with Metica.
+- **The game has no id of its own.** Option 1 is the default. Ask whether a build with MeticaSDK has shipped, since the code cannot tell. If it has and the game passes `null` or an empty id today, MeticaSDK uses an id it generated on the device, which no option keeps in automatic mode: state that any id is a switch, and ask with no default.
 - **Package version.** Offer options 2 and 3 only when the installed package source defines `ReportCustomId` (grep the package folder or the copied sources; the version string is not reliable, since tag v2.2.0 still says 2.1.0). Otherwise say that the own-id case needs the upgrade first.
 
 Take one approval for the whole plan. Write nothing before it.
@@ -113,7 +115,7 @@ Make each edit with the shapes from the reference, skip what Step 2 found alread
 3. **Ads start.** Make the package's decision drive the route, read once where ads start.
    - With a `MeticaAdService.UseMetica` switch: assign `ABAssignment.Current.RunMetica` to it immediately before the bootstrap reads it.
    - With a branch the studio wrote: read `ABAssignment.Current.RunMetica` once into a local at the ads start and branch on that.
-4. **Metica route.** Pass the chosen user id to every `MeticaInitConfig`, the analytics-only one included (`ABAssignment.UserId`, or the `UserId` of an `AssignmentResult` the code already holds: it is the same id). Report `AdsInitStage.Started` just before the MeticaSDK init, and the outcome with the SmartFloors group and forced-holdout flag once init returns.
+4. **Metica route.** Pass the chosen user id to every `MeticaInitConfig`, the analytics-only one included: the game's own id with option 2, otherwise `ABAssignment.UserId` (or the `UserId` of an `AssignmentResult` the code already holds: it is the same id). Report `AdsInitStage.Started` just before the MeticaSDK init, and the outcome with the SmartFloors group and forced-holdout flag once init returns.
 5. **MAX route.** Call `MaxSdk.SetUserId` with the same id before `MaxSdk.InitializeSdk()`. Report `AdsInitStage.Started` before the init and the outcome from the game's `OnSdkInitializedEvent` handler, back on the main thread.
 6. **Placements.** Pass every placement through `ABAssignment.TagPlacement` on both routes, and pass `ABAssignment.TagPlacement(null)` to a show call that has no placement argument. Set the tagged banner / MRec placement after each create, and add a setter with `ABAssignment.TagPlacement(null)` where the game sets none.
 7. **Own id.** With option 2 or 3, add the `ReportCustomId(<GameId>)` shape: next to the ads-start read for option 2, and on the main thread where the game's id first exists for option 3.
