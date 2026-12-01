@@ -45,34 +45,30 @@ Take each line you add from its "Code shapes" section.
 2. **Package.** Follow "Detecting the package" in the reference.
    - Absent: stop. Point the user to the install step in the package README (<https://github.com/meticalabs/ab-assignment-unity#1-install>).
    - Legacy id: stop. Tell the user to move to `com.abassignment.unity` first.
-3. **Both routes are in the code.** Run this search; it covers game code and the studio's own packages:
+3. **Scan.** Run the scan once and keep its output; every later step works from it:
 
    ```bash
-   grep -rnE --include='*.cs' 'MeticaSdk\.(Initialize|InitializeAsync)\(|MaxSdk\.InitializeSdk\(' \
-       "$PROJECT/Assets" "$PROJECT/Packages" "$PROJECT/Library/PackageCache" 2>/dev/null \
-     | grep -vE '/Assets/(MeticaSdk|MaxSdk)/|/(Packages|PackageCache)/(com\.unity\.|com\.applovin\.|com\.google\.|com\.metica\.|com\.abassignment\.unity)'
+   SCAN="$(mktemp "${TMPDIR:-/tmp}/ab-assignment-scan.XXXXXX")" && bash "$PLUGIN_DIR/scripts/ab-assignment-scan.sh" "$PROJECT" > "$SCAN" && echo "AB_SCAN=$SCAN" && cat "$SCAN"
    ```
 
-   Read each hit to confirm it is live code. A hit under `Assets/` is game code. A hit under `Packages/` or `Library/PackageCache/` is a **studio wrapper**: the studio's own ad package, which is part of the integration. Read it, never edit it, and find the game-code line that calls into it (grep `Assets/` for the wrapper method's name). A hit under `Assets/Samples/` counts only when game code calls into it.
-   - **Metica route:** a hit on `MeticaSdk.Initialize(` or `MeticaSdk.InitializeAsync(` that passes a `MeticaMediationInfo` (an init with a `null` one is analytics-only).
-   - **MAX route:** a hit on `MaxSdk.InitializeSdk(`.
+   Keep the printed `AB_SCAN` path and `PLUGIN_DIR` as absolute paths: Step 6 passes both to the validator.
+   Each hit has `file`, `line`, `owner` and `kinds`. An `owner` of `game` is game code; `wrapper:<package>` is a **studio wrapper**: the studio's own ad package, which is part of the integration. Read a wrapper, never edit it, and find the game-code line that calls into it (grep `Assets/` for the wrapper method's name). A hit under `Assets/Samples/` counts only when game code calls into it.
+4. **Both routes are in the code.**
+   - **Metica route:** a `metica_init` hit that passes a `MeticaMediationInfo` (an init with a `null` one is analytics-only).
+   - **MAX route:** a `max_init` hit.
 
    When both routes have a hit, continue, and say where each init is (game code, or wrapper `<package name>` reached from `<game file:line>`).
    When a route has no hit:
    - Check-only mode: record it as a finding and continue. The validator reports it.
    - Wire mode, no Metica route: stop and tell the user to run the `unity-integrator` agent first. With the package installed, the integrator keeps the game's MAX path.
    - Wire mode, no MAX route: stop, because the Baseline group has nothing to run. The user restores it (the `pre-metica-integration` git tag holds the original) or re-runs the integrator with `MAX_MODE=switchable`.
-4. **Mode.** In client-managed mode the game owns the split: run check only, and say why.
+5. **Mode.** In client-managed mode the game owns the split: run check only, and say why.
 
 ## Step 2 - Discover
 
-Read the game code and the studio wrappers from Step 1, and record each finding with its `file:line`. Start from this search, which covers the same folders as Step 1:
-
-```bash
-grep -rnE --include='*.cs' 'ABAssignment\.|MeticaInitConfig\(|MeticaSdk\.Initialize|MaxSdk\.(SetUserId|InitializeSdk)\(|Show(Interstitial|Rewarded|RewardedAd|Banner|Mrec|MRec)\(|Create(Banner|Mrec|MRec)\(|Set(Banner|Mrec|MRec)Placement\(|FetchAsync|ActivateAsync|SetDefaultsAsync' \
-    "$PROJECT/Assets" "$PROJECT/Packages" "$PROJECT/Library/PackageCache" 2>/dev/null \
-  | grep -vE '/Assets/(MeticaSdk|MaxSdk)/|/(Packages|PackageCache)/(com\.unity\.|com\.applovin\.|com\.google\.|com\.metica\.|com\.abassignment\.unity)'
-```
+Read every scan hit in its file, with the method around it, and record each finding with its `file:line`.
+The scan's `verdicts` are already decided ("Scan verdicts" in the reference): carry each one to the report as a FAIL.
+The scan does not list Remote Config or consent code: for those, run `grep -rnE --include='*.cs' 'FetchAsync|ActivateAsync|SetDefaultsAsync|FetchAndActivate|Consent' "$PROJECT/Assets"` and read the hits.
 
 Record:
 
@@ -80,12 +76,12 @@ Record:
 - **Ads start.** The method that starts ads, and what calls it. Note when it runs at app start as rule 3 of the reference defines it: synchronously in startup code (`Awake` / `Start` of the first scene, a `RuntimeInitializeOnLoadMethod`) with no consent flow before it. A chain that reaches ads start only after the consent flow completes is not app start.
 - **Package calls already present.** `ABAssignment.Initialize`, `ReportRemoteConfig`, `Current` / `TryGetCurrent`, `ReportAdsInit`, `TagPlacement`, `ReportCustomId`.
 - **Remote Config.** Where the game fetches and activates Remote Config, and whether its in-app defaults (`SetDefaultsAsync`) include `metica_assignment`.
-- **User ids.** Every `MeticaInitConfig` with its third argument (a game can have two: an analytics-only `MeticaSdk.InitializeAnalytics` at startup and the ads init later, and the first init's id wins), and every `MaxSdk.SetUserId` call. When a wrapper builds the `MeticaInitConfig` from a parameter, record the argument the game passes at its call site. For the MAX route, write down yes or no: does a `MaxSdk.SetUserId` run before `MaxSdk.InitializeSdk()` on every path? A call only in `OnSdkInitializedEvent`, after the init, or on the Metica route is a no. The Metica route needs no `MaxSdk.SetUserId`: MeticaSDK sets the MAX user id itself.
+- **User ids.** Every `MeticaInitConfig` with its third argument (a game can have two: an analytics-only `MeticaSdk.InitializeAnalytics` at startup and the ads init later, and the first init's id wins), and every `MaxSdk.SetUserId` call. When a wrapper builds the `MeticaInitConfig` from a parameter, record the argument the game passes at its call site. For the MAX route, write down yes or no: does a `MaxSdk.SetUserId` run before `MaxSdk.InitializeSdk()` on every path? With the scan's `ab_assignment_user_id_known` verdict the answer is no; otherwise answer the scan's question with the reference's decision rule for call order. A call only in `OnSdkInitializedEvent`, after the init, or on the Metica route is a no. The Metica route needs no `MaxSdk.SetUserId`: MeticaSDK sets the MAX user id itself.
 - **Placements.** Every show call with its placement argument or the lack of one, and every banner / MRec create with its placement setter or the lack of one, on both routes.
 - **Assembly definition.** The `.asmdef` that owns the files you will edit, if there is one.
 - **The game's own GDPR prompt**, if it has one. This is for the report only.
 
-Grep finds candidates; Read the surrounding lines to confirm each one is live code, not a comment or a string.
+The scan skips `//` comment lines; Read each hit to confirm it is live code, not a string or a block comment.
 
 ## Step 3 - Plan and one approval
 
@@ -147,7 +143,14 @@ When an edited file compiles into an assembly definition, add `AB.Assignment` to
 
 ## Step 6 - Check
 
-Run the `unity-validator` agent on the project in a fresh subagent context, and give it only the project path.
+Run the `unity-validator` agent on the project in a fresh subagent context. Its prompt is exactly these three lines, with absolute paths:
+
+```
+PROJECT=<project path>
+PLUGIN_DIR=<plugin path>
+AB_SCAN=<scan JSON path from Step 1>
+```
+
 A marketplace install names it `metica-sdk-agents:unity-validator`; in Codex it is the `metica_unity_validator` custom agent.
 Run it in the foreground and wait for its JSON: never start it in the background, and never end your turn or write the report before the JSON is back.
 When it returns no JSON block, run it once more. When the second run also returns none, write the report with "validator: no result" and skip the rows below.
@@ -155,37 +158,64 @@ When it returns no JSON block, run it once more. When the second run also return
 From its JSON:
 
 - Report every `ab_assignment_*` row with its level, location and detail.
+- **The scan wins.** For each scan verdict whose rule the validator did not FAIL, report that rule as FAIL with the scan's reason, sites and fix, and say the validator rated it otherwise. Never lower a scan verdict.
 - Every fix goes in game code. When a row's detail puts the fix inside a wrapper, `Assets/MeticaSdk/`, `Assets/MaxSdk/` or a package, restate it at the game-code call that reaches that line, using the reference's "Code shapes".
 - For an `ab_assignment_*` FAIL in a file this run edited, fix it and run the validator once more. Stop after two rounds.
 - Report any other FAIL in one line each. Those rules belong to the MeticaSDK integration itself, and this skill does not change them.
 
 ## Step 7 - Report
 
-Write every section below, in this order, in both modes. Write `none` under a section that has nothing; leave out only the sections marked "wire mode".
+Copy this template and fill it in. Keep every heading and the table header as written, in this order. Write `none` under a heading that has nothing, and leave out only the headings marked "wire mode". Every finding line starts with its level and rule id.
 
-- **Project:** the path, the mode (wire or check only; automatic or client-managed) and the package version.
-- **Routes:** this table, one row per route, from Step 2 and the validator's evidence. Give each cell its `file:line`. A cell with no call says `none`.
+````markdown
+## Project
 
-  | Route | SDK init | Reached from game code | User id to MeticaSDK | User id to MAX, before its init | Package knows the id |
-  |---|---|---|---|---|---|
-  | Metica (`RunMetica` true) | `MeticaSdk.InitializeAsync`, wrapper `com.studio.ads` `Runtime/Ads.cs:42` | `Assets/Scripts/AdsManager.cs:31` | `ABAssignment.UserId` | set by MeticaSDK, same id | yes |
-  | MAX (`RunMetica` false) | `MaxSdk.InitializeSdk`, wrapper `com.studio.ads` `Runtime/Ads.cs:58` | `Assets/Scripts/AdsManager.cs:47` | not started | none: no `MaxSdk.SetUserId` before init | no |
+`<project path>`, <wire | check only>, <automatic | client-managed> mode, package <version>.
 
-- **Findings:** every `ab_assignment_*` row from Step 6 with its level, location and detail. Under each FAIL, show the fix as code at its game-code `file:line`.
-- **Other validator FAILs:** one line each.
-- **Wired** (wire mode): each edit with its `file:line`, and the user id both routes now use.
-- **Left to the user:**
-  - Publish the `metica_assignment` Remote Config parameter: JSON, no conditions, no in-app default. The package README has the steps and a command-line tool (<https://github.com/meticalabs/ab-assignment-unity#2-set-up-the-firebase-parameter>).
-  - Stop any other test that decides Metica on or off.
-  - Call `ABAssignment.SetConsentStatus` from the game's own GDPR prompt, when Step 2 found one and the code does not call it yet. No validator rule covers this; it is reported here only.
-  - The kill switch is the same parameter with `"enabled": false`.
-- **Check on a device.** In a development build, `adb logcat -s Unity | grep ABAssignment` shows:
-  - `Events go to Metica ingestion at ... for app <app id>.`
-  - `Group metica, route metica, ...` or `Group baseline, route own, ...`
-  - `Sent <n> event(s) to Metica (HTTP 202, ...)`
-  - ad placements that start with `metica|` or `baseline|`
-- **Check the MAX user id on an Android device, on both routes.** The validator cannot see a write made by a compiled plugin. `adb logcat -s AppLovinSdk | grep setUserIdentifier` shows `[AppLovinSdkSettings] setUserIdentifier(userIdentifier=<id>)` without verbose logging. Both groups show the chosen id, and no later line overwrites it. This check has no iOS equivalent here.
-- **Undo** (wire mode): `git reset --hard pre-ab-assignment`, when Step 4 created the tag. Print it as a hint; never run it.
+## Routes
+
+| Route | SDK init | Reached from game code | User id to MeticaSDK | User id to MAX, before its init | Package knows the id |
+|---|---|---|---|---|---|
+| Metica (`RunMetica` true) | <init call, file:line, or wrapper `<package>` file:line> | <game file:line> | <id expression> | set by MeticaSDK | <yes / no> |
+| MAX (`RunMetica` false) | <init call, file:line, or wrapper `<package>` file:line> | <game file:line> | not started | <id expression and file:line, or none> | <yes / no> |
+
+## Findings
+
+- FAIL `<rule id>` at `<file:line>`: <what is wrong and why it matters>.
+  Fix at `<game file:line>`:
+  ```csharp
+  <the lines to add, from "Code shapes">
+  ```
+- ADVISORY `<rule id>` at `<file:line>`: <what could not be verified and what to check>.
+- PASS `<rule id>`: <one line>.
+
+## Other validator FAILs
+
+- `<rule id>` at `<file:line>`: <one line>.
+
+## Wired (wire mode)
+
+- `<file:line>`: <edit>. Both routes now use `<user id expression>`.
+
+## Left to the user
+
+- Publish the `metica_assignment` Remote Config parameter: JSON, no conditions, no in-app default (<https://github.com/meticalabs/ab-assignment-unity#2-set-up-the-firebase-parameter>).
+- Stop any other test that decides Metica on or off.
+- <Only when Step 2 found the game's own GDPR prompt and no `ABAssignment.SetConsentStatus` call: call it from that prompt. No validator rule covers this.>
+- The kill switch is the same parameter with `"enabled": false`.
+
+## Check on a device
+
+- `adb logcat -s Unity | grep ABAssignment` in a development build shows `Events go to Metica ingestion at ... for app <app id>.`, `Group metica, route metica, ...` or `Group baseline, route own, ...`, `Sent <n> event(s) to Metica (HTTP 202, ...)`, and ad placements that start with `metica|` or `baseline|`.
+- On Android, on both routes, `adb logcat -s AppLovinSdk | grep setUserIdentifier` shows `[AppLovinSdkSettings] setUserIdentifier(userIdentifier=<id>)` with the chosen id and no later line that overwrites it. The validator cannot see a write made by a compiled plugin, and this check has no iOS equivalent here.
+
+## Undo (wire mode)
+
+`git reset --hard pre-ab-assignment` (print it as a hint; never run it).
+````
+
+List every `ab_assignment_*` rule under Findings, PASS rows included, so the user sees all seven.
+Under every FAIL, write the `Fix at <game file>:<line>:` line with a real line number (the line the new code goes before) and then a `csharp` block with the exact lines to add, the user id expression included. A fix described only in words, or a fix line with no line number, is incomplete.
 
 ## Hard rules
 
@@ -195,3 +225,4 @@ Write every section below, in this order, in both modes. Write `none` under a se
 - Never write a Remote Config fetch the game does not have, and never add an in-app default for `metica_assignment`.
 - One approval before the first write. Check-only mode writes nothing.
 - Never print API keys or SDK keys.
+- Every FAIL in the report has a `Fix at <game file>:<line>:` line and a code block.

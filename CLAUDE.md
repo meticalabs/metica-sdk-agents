@@ -9,7 +9,7 @@ This is **not application code** — it ships three Metica sub-agents (compat-ch
 - **Agents** — markdown-with-frontmatter directly under `agents/` (`unity-{integrator,validator,compat-checker}.md`); frontmatter is the contract, body is the prompt. They live flat in `agents/`, **not** a subfolder — a subfolder becomes a scope segment in the mention token (`agents/unity/…` → `@agent-metica-sdk-agents:unity:unity-integrator`), breaking the documented `@agent-metica-sdk-agents:unity-integrator`.
 - **Codex adapters** — standalone TOML files under `codex/agents/`. They resolve this plugin root, read the corresponding canonical prompt under `agents/`, and translate Claude-specific orchestration/tool references to Codex. Keep them thin; agent behavior belongs in the canonical `.md` prompts.
 - **Skills** — `skills/<name>/SKILL.md` (auto-discovered; frontmatter is just `name:` + `description:`). Invoked via the `/` slash form or a description-matched phrase — **not** `@`-mention (agents only).
-- **Scripts** — `scripts/*.sh` hold only what an agent can't do in prose: locate the plugin root, download/import the SDK, capture device logs, launch the Unity compiler, the SessionStart update check. All verification/checking logic lives in agent prose.
+- **Scripts** — `scripts/*.sh` hold only what an agent can't do in prose: locate the plugin root, download/import the SDK, capture device logs, launch the Unity compiler, the SessionStart update check, and `ab-assignment-scan.sh`, which lists the AB Assignment, MeticaSDK and MAX call sites and the verdicts a text search proves, because models below the flagship searched and judged those unreliably. All other verification/checking logic lives in agent prose.
 - **Hooks** — `hooks/hooks.json` (auto-discovered). One `SessionStart` hook → `check-for-update.sh`, which notifies only on a strictly-newer version. **Fail-open** (any uncertainty exits 0 silently). Opt out with `METICA_SKIP_UPDATE_CHECK=1`.
 - **Data + templates** — `metica-versions.yaml` (compat matrix), `references/` (API-parity docs + `3pa-forwarders.md`), `agents/contracts.md` (inter-agent JSON contracts), and `scripts/templates/standalone/MeticaAdService.cs.tmpl` — all read directly by the agents.
 
@@ -18,13 +18,13 @@ This is **not application code** — it ships three Metica sub-agents (compat-ch
 ```bash
 bash tests/run-all.sh                      # full suite; prints "ALL GREEN" or "FAILURES"
 bash tests/run-<suite>-tests.sh            # a single suite: resolver, download, release,
-                                           # compile, update-check, log-monitor
+                                           # compile, update-check, log-monitor, ab-scan
 ```
 
-Tests cover the **scripts** (system-tooling plumbing) — six suites of plain bash assertions
+Tests cover the **scripts** (system-tooling plumbing) — seven suites of plain bash assertions
 against `tests/fixtures/`, no framework. The verification logic lives in agent prose (reviewed at
 run time), not tests. The `download` suite skips silently when its local SDK build is absent; the
-other five always run, and `update-check` drives `check-for-update.sh` through a fake `curl` (no
+other six always run, and `update-check` drives `check-for-update.sh` through a fake `curl` (no
 network).
 
 ## Architecture
@@ -45,7 +45,7 @@ network).
 
 **`references/3pa-forwarders.md` is the single source of truth for the 3PA forwarder shapes and the `MeticaAds.RevenueCallbackDelivery` delivery-mode selection** (how the mode is matched to the game's MAX callback threading). Read by the integrator (Step 5 `__REVENUE_DELIVERY__` token + 3PA pass) and the validator (`threepa_forwarder_in_revenue_paid`); the migration doc, `metica-versions.yaml`, api-map, template header, and `contracts.md` all **point here** rather than restating the rule — change it in one place.
 
-**The `ab-assignment` skill wires Metica's AB Assignment package (`com.abassignment.unity`) into a project that has both a MeticaSDK route and the game's own MAX route.** It is a skill, not an agent, because it works on any integration (integrator output or hand-written, new or live) and the plan, the user id question and the device check are a conversation. It discovers the route decision, takes one approval, edits, then runs the validator and reports the `ab_assignment_*` rows; a check-only mode writes nothing. **`references/ab-assignment.md` is the single source of truth** for the package rules, the user id rule and every code shape: the skill and the validator's `ab_assignment_*` rules (emitted only when the package is present) both read it. The integrator's only part is a guard: with the package installed it keeps the original Max path (`MAX_MODE=switchable`) and hands off to the skill. Update the reference when the package's API or rules change, in the same commit as any rule that depends on it.
+**The `ab-assignment` skill wires Metica's AB Assignment package (`com.abassignment.unity`) into a project that has both a MeticaSDK route and the game's own MAX route.** It is a skill, not an agent, because it works on any integration (integrator output or hand-written, new or live) and the plan, the user id question and the device check are a conversation. It discovers the route decision, takes one approval, edits, then runs the validator and reports the `ab_assignment_*` rows; a check-only mode writes nothing. The skill runs `scripts/ab-assignment-scan.sh` first and passes its JSON (`AB_SCAN`) and `PLUGIN_DIR` to the validator; the scan's verdicts are final, and the skill reports a scan verdict as FAIL when the validator rated it otherwise. **`references/ab-assignment.md` is the single source of truth** for the package rules, the user id rule, every code shape, the scan verdicts and the decision rule for call order: the skill and the validator's `ab_assignment_*` rules (emitted only when the package is present) both read it. The integrator's only part is a guard: with the package installed it keeps the original Max path (`MAX_MODE=switchable`) and hands off to the skill. Update the reference when the package's API or rules change, in the same commit as any rule that depends on it.
 
 **The validator's `compiles_cleanly` rule actually builds the project** via `scripts/compile-check.sh` (Unity batch-mode — the only compiler that sees Unity's assemblies/asmdefs/defines; we deliberately do **not** fall back to `csc`/`dotnet`). One FAIL per `error CS####` with file:line — the catch-all for compile bugs, so resist re-adding bespoke per-bug string rules in the prose. **On by default**, self-skips to a non-blocking `WARN` when no Unity is located (`UNITY_PATH` overrides) or `METICA_SKIP_COMPILE=1` is set. Covered by `tests/run-compile-tests.sh`.
 

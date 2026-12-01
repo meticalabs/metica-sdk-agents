@@ -126,7 +126,7 @@ Use this when your project has Metica's [AB Assignment package](https://github.c
 
 Or just ask: "wire AB Assignment", "check my AB Assignment integration".
 
-The skill needs both routes in the code: the MeticaSDK integration and your original MAX path. Either can start inside your studio's own ad package (under `Packages/` or `Library/PackageCache/`); the skill reads that package but only edits your game code. If you have not integrated MeticaSDK yet, run the integrator first; with the package installed it keeps your MAX path.
+The skill needs both routes in the code: the MeticaSDK integration and your original MAX path. Either can start inside your studio's own ad package (under `Packages/` or `Library/PackageCache/`); the skill reads that package but only edits your game code. It starts with a scan script that lists every relevant call site, so its findings do not depend on the model's own searching. If you have not integrated MeticaSDK yet, run the integrator first; with the package installed it keeps your MAX path.
 
 What it does, after showing you a plan and taking one approval:
 

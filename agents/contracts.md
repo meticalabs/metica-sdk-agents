@@ -160,6 +160,18 @@ each verdict. It shells out for the Unity batch compile (`scripts/compile-check.
 
 ---
 
+## `ab-assignment-scan` (script output)
+
+`scripts/ab-assignment-scan.sh <project>` prints one JSON object; the `ab-assignment` skill saves it and passes its path to the validator as `AB_SCAN`.
+
+- `schema`: `"ab-assignment-scan"`.
+- `mode`: `automatic` | `client-managed`.
+- `hits[]`: `{ file, line, owner, definition, kinds[], code }`. `file` is relative to the project; `owner` is `game` or `wrapper:<package>`; `definition` is true for a method signature line; `kinds` holds `metica_init`, `metica_init_analytics`, `metica_init_config`, `max_init`, `max_set_user_id`, `tag_placement`, `banner_mrec_create`, `banner_mrec_show`, `banner_mrec_placement_setter`, `fullscreen_show` and `ABAssignment.<Method>`.
+- `verdicts[]`: `{ rule, level: "FAIL", reason, sites }`, final per "Scan verdicts" in `references/ab-assignment.md`.
+- `for_the_model[]`: questions the scan cannot decide, answered with that file's decision rule for call order.
+
+---
+
 ## `integrator` (no JSON contract)
 
 The integrator does not emit JSON — it is the orchestrator. Its final message to the user includes:

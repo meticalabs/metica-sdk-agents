@@ -11,7 +11,8 @@ bash "$SCRIPT_DIR/run-download-tests.sh"     || any_fail=1; echo
 bash "$SCRIPT_DIR/run-release-tests.sh"      || any_fail=1; echo
 bash "$SCRIPT_DIR/run-compile-tests.sh"      || any_fail=1; echo
 bash "$SCRIPT_DIR/run-update-check-tests.sh" || any_fail=1; echo
-bash "$SCRIPT_DIR/run-log-monitor-tests.sh"  || any_fail=1
+bash "$SCRIPT_DIR/run-log-monitor-tests.sh"  || any_fail=1; echo
+bash "$SCRIPT_DIR/run-ab-scan-tests.sh"      || any_fail=1
 
 echo
 [ "$any_fail" -eq 0 ] && { echo "ALL GREEN"; exit 0; }

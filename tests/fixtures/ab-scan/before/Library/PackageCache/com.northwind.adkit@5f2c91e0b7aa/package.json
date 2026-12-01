@@ -1,0 +1,7 @@
+{
+  "name": "com.northwind.adkit",
+  "version": "3.4.0",
+  "displayName": "Northwind AdKit",
+  "description": "Northwind's shared ad wrapper for MeticaSDK and AppLovin MAX.",
+  "unity": "2022.3"
+}

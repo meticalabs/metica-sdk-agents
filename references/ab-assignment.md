@@ -146,6 +146,108 @@ ABAssignment.ReportCustomId(<GameId>, "player_id");   // stable id: on every lau
                                                       // id that appears later: where <GameId> first exists
 ```
 
+## Scan verdicts
+
+`scripts/ab-assignment-scan.sh <project>` lists every MeticaSDK init, `MeticaInitConfig`, `MaxSdk.InitializeSdk`, `MaxSdk.SetUserId`, `ABAssignment.*` call, `TagPlacement`, and banner / MRec create, show and placement setter in game code and studio wrappers, as JSON with `file:line`.
+Its `verdicts` are final: a text search proves them, so neither the skill nor the validator may turn one into ADVISORY or PASS.
+
+| Scan fact | Rule | Verdict |
+|---|---|---|
+| A `MaxSdk.InitializeSdk` call and no `MaxSdk.SetUserId` call anywhere | `ab_assignment_user_id_known` | FAIL. Fix: `MaxSdk.SetUserId(<id the Metica route gets>)` in game code, before the call that starts MAX. |
+| A banner / MRec create or show with no `TagPlacement` on that call, and no banner / MRec placement setter anywhere | `ab_assignment_placements_tagged` | FAIL. Fix at the game-code call: `ABAssignment.TagPlacement(null)` as the placement, or a placement setter after the create. When only a studio wrapper creates the banner, say that its owner adds the setter. |
+| `ABAssignment` is used and `ABAssignment.Initialize` is never called | `ab_assignment_initialized` | FAIL |
+| Automatic mode and no `ABAssignment.ReportRemoteConfig` call | `ab_assignment_remote_config_reported` | FAIL |
+| No `ABAssignment.ReportAdsInit` call | `ab_assignment_ads_init_reported` | FAIL |
+
+The scan's `for_the_model` list holds what text cannot decide.
+For call order across files, events and callbacks, use this decision rule:
+
+- **PASS** when you can cite each step of a chain (≥2 evidence entries) that runs the call first on every path: earlier in the same method, an earlier step of an ordered boot sequence (an enum or list that fixes the order), or an `await` that completes before the other call starts.
+- **FAIL** when the code shows the opposite order: the call sits in a completion callback of the other (`OnSdkInitializedEvent`, after the `await` that started it), or only on the other route.
+- **ADVISORY** with `unresolved` only when a step of the chain is in code that is not in the project (a compiled plugin, a package whose source is absent).
+
+## Examples
+
+Each pair shows a FAIL and the fix.
+`StudioAds` stands for a studio wrapper under `Packages/` or `Library/PackageCache/` that starts MAX; the fix stays in game code.
+
+`ab_assignment_initialized`
+
+```csharp
+// FAIL: the package is used but never initialised, so events stay on the device
+var placement = ABAssignment.TagPlacement("level_end");
+
+// PASS
+[RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
+static void InitAssignment() => ABAssignment.Initialize(new ABAssignmentOptions("<METICA_APP_ID>", "<METICA_API_KEY>"));
+```
+
+`ab_assignment_decision_timing`
+
+```csharp
+// FAIL: decided at app start, before Remote Config answers
+[RuntimeInitializeOnLoadMethod] static void Boot() { if (ABAssignment.Current.RunMetica) StartMetica(); else StartMax(); }
+
+// PASS: decided where ads start, after the Remote Config report
+void OnRemoteConfigReady() { bool runMetica = ABAssignment.Current.RunMetica; if (runMetica) StartMetica(); else StartMax(); }
+```
+
+`ab_assignment_remote_config_reported`
+
+```csharp
+// FAIL: the outcome never reaches the package
+await FirebaseRemoteConfig.DefaultInstance.FetchAndActivateAsync();
+
+// PASS: the three outcomes, server value only (shapes under "Code shapes")
+ABAssignment.ReportRemoteConfig(RemoteConfigStatus.Success,
+    value.Source == ValueSource.RemoteValue ? value.StringValue : null, null);
+```
+
+`ab_assignment_single_route`
+
+```csharp
+// FAIL: MAX starts on the Metica route too
+if (ABAssignment.Current.RunMetica) await MeticaSdk.InitializeAsync(config, mediation);
+MaxSdk.InitializeSdk();
+
+// PASS
+if (ABAssignment.Current.RunMetica) await MeticaSdk.InitializeAsync(config, mediation);
+else MaxSdk.InitializeSdk();
+```
+
+`ab_assignment_user_id_known`
+
+```csharp
+// FAIL: the MAX route starts with no user id (the wrapper calls MaxSdk.InitializeSdk inside StartMax)
+else { ABAssignment.ReportAdsInit(AdsInitStage.Started); await StudioAds.StartMax(); }
+
+// PASS: the same id the Metica route gives MeticaInitConfig, before the wrapper starts MAX
+else { MaxSdk.SetUserId(ABAssignment.UserId); ABAssignment.ReportAdsInit(AdsInitStage.Started); await StudioAds.StartMax(); }
+```
+
+`ab_assignment_ads_init_reported`
+
+```csharp
+// FAIL: no Started before the MAX init, no outcome after
+MaxSdk.InitializeSdk();
+
+// PASS
+ABAssignment.ReportAdsInit(AdsInitStage.Started);
+MaxSdk.InitializeSdk();   // the outcome is reported from OnSdkInitializedEvent, back on the main thread
+```
+
+`ab_assignment_placements_tagged`
+
+```csharp
+// FAIL: no placement on the banner, and none on the interstitial
+StudioAds.Banner.Show();
+MaxSdk.ShowInterstitial(interstitialAdUnitId);
+
+// PASS
+StudioAds.Banner.Show(ABAssignment.TagPlacement(null));   // or the wrapper's banner placement setter
+MaxSdk.ShowInterstitial(interstitialAdUnitId, ABAssignment.TagPlacement("level_end"));
+```
+
 ## What stays with the user
 
 - Publishing the `metica_assignment` Remote Config parameter (JSON, no conditions, no in-app default) and stopping any other test that decides Metica on or off.

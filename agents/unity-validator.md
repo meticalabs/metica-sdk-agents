@@ -28,6 +28,8 @@ message is exactly one fenced ` ```json ` block** (`"schema": "validator"`) and 
 ## Inputs
 
 - `PROJECT` — absolute path to a Unity project root (contains `Assets/`, `ProjectSettings/`).
+- `PLUGIN_DIR` *(optional)* - absolute path to this plugin. When given, use it and skip the resolver loop in Setup.
+- `AB_SCAN` *(optional)* - absolute path to the JSON that `scripts/ab-assignment-scan.sh` wrote for this project. The `ab-assignment` skill passes it.
 - `MAX_MODE` *(optional context)* — `replace` (assumed when unstated) | `switchable`. The integrator passes `switchable` when its run generated `MeticaAdService.UseMetica`-gated call sites. Context only: the max-API rules' switchable exemption is verified by reading the gate in the code, never taken from this hint.
 
 Validation is uniform — the checks apply identically whether or not
@@ -38,7 +40,7 @@ exemption below.
 
 You need `PLUGIN_DIR` to run the compile check and to read
 `references/max-metica-api-map.tsv` and `references/metica-sdk-migration.md`. Resolve it
-automatically; do not ask the user.
+automatically; do not ask the user. When the Task prompt gives `PLUGIN_DIR`, set it to that path and skip this loop.
 
 ```bash
 PLUGIN_DIR=""
@@ -490,8 +492,14 @@ or **signature-changed** at or below that version:
   there are no matches.
 
 **AB Assignment rules** - apply only when the AB Assignment package is present (`references/ab-assignment.md`, "Detecting the package").
-Read that file first: it holds each rule's reason and the accepted code shapes.
+Read that file first: it holds each rule's reason, the accepted code shapes, the scan verdicts and an example per rule.
 When the package is absent, emit none of these rows.
+
+Start from the scan.
+Read the JSON at `AB_SCAN`; when the Task prompt gives none, run `bash "$PLUGIN_DIR/scripts/ab-assignment-scan.sh" "$PROJECT"` and read its output.
+Its `hits` are the call sites every rule below works from, game code and studio wrappers included: read each cited line and its method instead of searching again.
+Its `verdicts` are final ("Scan verdicts" in the reference): emit each one as a FAIL row on its rule, with the scan's sites as evidence and the fix at the game-code call, and never as ADVISORY or PASS.
+Answer each `for_the_model` question with the reference's decision rule for call order, and judge the rest of each rule from the code.
 When the package is installed but the game code never references `ABAssignment`, emit a single `ab_assignment_initialized` ADVISORY row: the package is not wired yet, and the `ab-assignment` skill wires it.
 When only the legacy package id is present, emit a single `ab_assignment_initialized` ADVISORY row that names the upgrade.
 In client-managed mode, `ab_assignment_remote_config_reported` is a single N/A PASS row, and "the decision" below is the game's own split as reported with `ReportClientAssignment`.
