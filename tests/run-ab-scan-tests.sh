@@ -13,6 +13,9 @@ check() {
   if eval "$2"; then echo "  ok    $1"; else echo "  FAIL  $1"; fails=$((fails + 1)); fi
 }
 flat() { tr -d '\n' < "$1" | tr -s ' '; }
+has() { grep -qF -- "$2" "$1"; }
+verdict_count() { grep -c '"rule":' "$1"; }
+question_count() { grep -c '^    "' "$1"; }
 
 echo "== ab-assignment scan =="
 
@@ -20,32 +23,61 @@ bash "$SCAN" "$FIX/before" > "$WORK/before.json"
 bash "$SCAN" "$FIX/after" > "$WORK/after.json"
 check "missing SetUserId is a FAIL verdict citing the wrapper MAX init" \
   'flat "$WORK/before.json" | grep -q "\"rule\": \"ab_assignment_user_id_known\", \"level\": \"FAIL\", \"reason\": \"[^\"]*\", \"sites\": \"Library/PackageCache/com.northwind.adkit@5f2c91e0b7aa/Runtime/AdKit.cs:25\""'
+check "missing SetUserId is the only verdict" '[ "$(verdict_count "$WORK/before.json")" -eq 1 ]'
 check "wrapper hits are owned by the wrapper" \
-  'grep -q "\"owner\": \"wrapper:com.northwind.adkit\"" "$WORK/before.json"'
-check "fixed version has no verdicts" \
-  'flat "$WORK/after.json" | grep -q "\"verdicts\": \[ \]"'
-check "fixed version asks the model about call order" \
-  'grep -q "Does MaxSdk.SetUserId (Assets/Game/Scripts/AdsManager.cs:46) run before" "$WORK/after.json"'
+  'has "$WORK/before.json" "\"owner\": \"wrapper:com.northwind.adkit\""'
+check "fixed version has no verdicts" '[ "$(verdict_count "$WORK/after.json")" -eq 0 ]'
+check "fixed version asks the model one question, about call order" \
+  '[ "$(question_count "$WORK/after.json")" -eq 1 ] && has "$WORK/after.json" "Does MaxSdk.SetUserId (Assets/Game/Scripts/AdsManager.cs:46) run before"'
 
 mkdir -p "$WORK/My Game (1)"
 cp -R "$FIX/edge/." "$WORK/My Game (1)/"
+{
+  printf '// caf\351\n'
+  printf 'class Encoding { void A() { ABAssignment.ReportCustomId(@"C:\\d", "a\001b\tc"); } }\n'
+  printf 'ABAssignment.ReportCustomId("%s\303\251");\n' "$(printf '%210s' '' | tr ' ' 'a')"
+} > "$WORK/My Game (1)/Assets/Game/Encoding.cs"
 bash "$SCAN" "$WORK/My Game (1)" > "$WORK/edge.json"
 check "a project path with regex characters gives relative files" \
-  'grep -q "\"file\": \"Assets/Game/Boot.cs\"" "$WORK/edge.json"'
-check "expression-bodied Initialize and SetUserId count as calls" \
-  'flat "$WORK/edge.json" | grep -q "\"verdicts\": \[ \]"'
+  'has "$WORK/edge.json" "\"file\": \"Assets/Game/Boot.cs\""'
+check "expression-bodied and one-line method bodies count as calls" \
+  '[ "$(verdict_count "$WORK/edge.json")" -eq 0 ]'
+check "a one-line method body is listed as a call" \
+  'has "$WORK/edge.json" "\"line\": 11, \"owner\": \"game\", \"definition\": false, \"kinds\": [\"ABAssignment.ReportAdsInit\"]"'
 check "a space before the parenthesis still finds MaxSdk.InitializeSdk" \
-  'grep -q "\"max_init\"" "$WORK/edge.json"'
-check "a non-ad banner-like call is a question, not a verdict" \
-  'grep -q "Are these ad banners or MRecs (Assets/Game/Boot.cs:23)" "$WORK/edge.json"'
+  'has "$WORK/edge.json" "\"max_init\""'
+check "banner-like calls outside the SDK API are one question, in game code and in a package" \
+  'has "$WORK/edge.json" "Are these ad banners or MRecs (Assets/Game/Boot.cs:24, Assets/Game/Boot.cs:25, Packages/com.lumify.shop/Runtime/Shop.cs:3)?"'
+check "a method declaration is listed as a definition" \
+  'has "$WORK/edge.json" "\"line\": 22, \"owner\": \"game\", \"definition\": true"'
 check "PromoBanner.Show is not a banner hit" \
-  '! grep -q "PromoBanner" "$WORK/edge.json"'
-check "Assets/Samples hits are owned by the sample and give no verdict" \
-  'grep -q "\"owner\": \"sample\"" "$WORK/edge.json"'
-check "a copied package source folder is skipped" \
-  '! grep -q "Assets/ABAssignment/" "$WORK/edge.json"'
+  '! has "$WORK/edge.json" "PromoBanner"'
+check "Assets/Samples hits are owned by the sample" \
+  'has "$WORK/edge.json" "\"file\": \"Assets/Samples/Basic/SampleAds.cs\", \"line\": 3, \"owner\": \"sample\""'
+check "a call found only in sample code is a question, not a verdict" \
+  'has "$WORK/edge.json" "ABAssignment.ReportRemoteConfig is called only in sample code (Assets/Samples/AB Assignment/2.2.1/Basic integration/ABAssignmentRemoteConfig.cs:6)."'
+check "copied package sources and folders Unity does not import are skipped" \
+  '! has "$WORK/edge.json" "Assets/ABAssignment/" && has "$WORK/edge.json" "\"mode\": \"automatic\""'
 check "comment lines are skipped" \
-  '! grep -q "comment only" "$WORK/edge.json"'
+  '! has "$WORK/edge.json" "comment only"'
+check "a file with a non-UTF-8 byte is still read, and backslashes are escaped" \
+  'has "$WORK/edge.json" "ReportCustomId(@\\\"C:\\\\d\\\", \\\"ab c\\\");"'
+check "a long line is cut before a split UTF-8 character" \
+  'has "$WORK/edge.json" "aaaa\"}"'
+check "control characters and split bytes never reach the JSON" \
+  '! LC_ALL=C grep -q "[^ -~]" "$WORK/edge.json"'
+
+bash "$SCAN" "$FIX/unwired" > "$WORK/unwired.json"
+check "an SDK banner with no placement setter is a FAIL verdict citing the calls" \
+  'flat "$WORK/unwired.json" | grep -q "\"rule\": \"ab_assignment_placements_tagged\", \"level\": \"FAIL\", \"reason\": \"[^\"]*\", \"sites\": \"Assets/Game/AdsBoot.cs:9, Assets/Game/AdsBoot.cs:10\""'
+check "ABAssignment used with no Initialize, ReportRemoteConfig or ReportAdsInit gives three more verdicts" \
+  '[ "$(verdict_count "$WORK/unwired.json")" -eq 4 ] && has "$WORK/unwired.json" "\"rule\": \"ab_assignment_initialized\"" && has "$WORK/unwired.json" "\"rule\": \"ab_assignment_remote_config_reported\"" && has "$WORK/unwired.json" "\"rule\": \"ab_assignment_ads_init_reported\""'
+check "AssignmentMode.ClientManaged with no SetAssignmentMode call stays automatic" \
+  'has "$WORK/unwired.json" "\"mode\": \"automatic\""'
+
+bash "$SCAN" "$FIX/client-managed" > "$WORK/client-managed.json"
+check "SetAssignmentMode split across two lines is client-managed, with no Remote Config verdict" \
+  'has "$WORK/client-managed.json" "\"mode\": \"client-managed\"" && [ "$(verdict_count "$WORK/client-managed.json")" -eq 0 ]'
 
 bash "$SCAN" "$WORK/missing" > /dev/null 2>&1
 check "a missing project exits 2" '[ $? -eq 2 ]'

@@ -51,8 +51,10 @@ Take each line you add from its "Code shapes" section.
    SCAN="$(mktemp "${TMPDIR:-/tmp}/ab-assignment-scan.XXXXXX")" && bash "$PLUGIN_DIR/scripts/ab-assignment-scan.sh" "$PROJECT" > "$SCAN" && echo "AB_SCAN=$SCAN" && cat "$SCAN"
    ```
 
-   Keep the printed `AB_SCAN` path and `PLUGIN_DIR` as absolute paths: Step 6 passes both to the validator.
-   Each hit has `file`, `line`, `owner` and `kinds`. An `owner` of `game` is game code; `wrapper:<package>` is a **studio wrapper**: the studio's own ad package, which is part of the integration. Read a wrapper, never edit it, and find the game-code line that calls into it (grep `Assets/` for the wrapper method's name). A hit under `Assets/Samples/` counts only when game code calls into it.
+   Keep `PLUGIN_DIR` as an absolute path: Step 6 passes it to the validator, together with the `AB_SCAN` path of the scan that Step 6 runs.
+   Each hit has `file`, `line`, `owner`, `definition` and `kinds`. An `owner` of `game` is game code; `wrapper:<package>` is a **studio wrapper**: the studio's own ad package, which is part of the integration. Read a wrapper, never edit it, and find the game-code line that calls into it (grep `Assets/` for the wrapper method's name).
+   A hit with `definition: true` is a method declaration, not a call.
+   A hit with owner `sample` (under `Assets/Samples/`) counts only when game code calls into it.
 4. **Both routes are in the code.**
    - **Metica route:** a `metica_init` hit that passes a `MeticaMediationInfo` (an init with a `null` one is analytics-only).
    - **MAX route:** a `max_init` hit.
@@ -62,12 +64,15 @@ Take each line you add from its "Code shapes" section.
    - Check-only mode: record it as a finding and continue. The validator reports it.
    - Wire mode, no Metica route: stop and tell the user to run the `unity-integrator` agent first. With the package installed, the integrator keeps the game's MAX path.
    - Wire mode, no MAX route: stop, because the Baseline group has nothing to run. The user restores it (the `pre-metica-integration` git tag holds the original) or re-runs the integrator with `MAX_MODE=switchable`.
-5. **Mode.** In client-managed mode the game owns the split: run check only, and say why.
+5. **Mode.** Read `mode` in the scan.
+   With `client-managed` the game owns the split: run check only, and say why.
 
 ## Step 2 - Discover
 
 Read every scan hit in its file, with the method around it, and record each finding with its `file:line`.
-The scan's `verdicts` are already decided ("Scan verdicts" in the reference): carry each one to the report as a FAIL.
+The scan's `verdicts` are already decided ("Scan verdicts" in the reference): record each one as a FAIL finding.
+In wire mode, Step 3 plans the fix for each one, and the report takes its scan verdicts from the scan that Step 6 runs after the edits.
+Answer every `for_the_model` question from the code: a call-order question with the reference's decision rule, a banner question by reading each listed site, and a sample-code question by running a grep on `Assets/` for a game-code call into the listed sample method.
 The scan does not list Remote Config or consent code: for those, run `grep -rnE --include='*.cs' 'FetchAsync|ActivateAsync|SetDefaultsAsync|FetchAndActivate|Consent' "$PROJECT/Assets"` and read the hits.
 
 Record:
@@ -139,29 +144,37 @@ Every edit goes in game code under `Assets/`. When a studio wrapper starts an SD
 6. **Placements.** Pass every placement through `ABAssignment.TagPlacement` on both routes, and pass `ABAssignment.TagPlacement(null)` to a show call that has no placement argument. Set the tagged banner / MRec placement after each create, and add a setter with `ABAssignment.TagPlacement(null)` where the game sets none.
 7. **Own id.** With option 2 or 3, add the `ReportCustomId(<GameId>)` shape: next to the ads-start read for option 2, and on the main thread where the game's id first exists for option 3.
 
-When an edited file compiles into an assembly definition, add `AB.Assignment` to that asmdef's references, and `MaxSdk.Scripts` when the edit adds a `MaxSdk` call. Code in `Assembly-CSharp` needs nothing.
+When an edited file compiles into an assembly definition, that asmdef's `references` need `AB.Assignment`, and `MaxSdk.Scripts` when the edit adds a `MaxSdk` call: add each one the list does not hold yet.
+Code in `Assembly-CSharp` needs nothing.
 
 ## Step 6 - Check
 
-Run the Step 1 scan command again and use its new `AB_SCAN` path: in wire mode the edits changed the code and its line numbers.
+Run the Step 1 scan command again, in both modes.
+Its output is the **current scan**: in wire mode the edits changed the code and its line numbers, so the Step 1 scan is out of date.
+From here on, use only the current scan's verdicts and its `AB_SCAN` path.
 Then run the `unity-validator` agent on the project in a fresh subagent context. Its prompt is exactly these three lines, with absolute paths:
 
 ```
 PROJECT=<project path>
 PLUGIN_DIR=<plugin path>
-AB_SCAN=<scan JSON path from Step 1>
+AB_SCAN=<AB_SCAN path of the current scan>
 ```
 
 A marketplace install names it `metica-sdk-agents:unity-validator`; in Codex it is the `metica_unity_validator` custom agent.
 Run it in the foreground and wait for its JSON: never start it in the background, and never end your turn or write the report before the JSON is back.
-When it returns no JSON block, run it once more. When the second run also returns none, write the report with "validator: no result", skip the validator rows below, and still report every scan verdict as FAIL.
+When it returns no JSON block, run it once more.
+When the second run also returns none, write the report with "validator: no result" in place of the validator rows: report every verdict of the current scan as FAIL, and every other `ab_assignment_*` rule as `ADVISORY <rule id>: not checked, the validator returned no result`.
 
 From its JSON:
 
 - Report every `ab_assignment_*` row with its level, location and detail.
-- **The scan wins.** For each scan verdict whose rule the validator did not FAIL, report that rule as FAIL with the scan's reason, sites and fix, and say the validator rated it otherwise. Never lower a scan verdict, unless a cited `file:line` shows that the flagged site is not a live ad call (sample or test code, a string, a non-ad UI call) or that the calls the verdict looks for live in code the scan cannot read (a compiled plugin): then the row is ADVISORY, with `unresolved` naming that `file:line`.
+- **The scan wins.** For each verdict of the current scan whose rule the validator did not FAIL, report that rule as FAIL with the scan's reason, sites and fix, and say the validator rated it otherwise.
+  The one exception is the scan exit ("Scan verdicts" in the reference): when the validator's row for that rule is ADVISORY and its `unresolved` cites the `file:line` the scan exit asks for, report the row as ADVISORY.
+  Never report a scan verdict as PASS.
 - Every fix goes in game code. When a row's detail puts the fix inside a wrapper, `Assets/MeticaSdk/`, `Assets/MaxSdk/` or a package, restate it at the game-code call that reaches that line, using the reference's "Code shapes".
-- For an `ab_assignment_*` FAIL in a file this run edited, fix it, run the scan again and run the validator once more with the new `AB_SCAN`. Stop after two rounds.
+  The one exception is the wrapper-owner form in Step 7.
+- For an `ab_assignment_*` FAIL in a file this run edited, fix it, run the scan again (its output is now the current scan) and run the validator once more with the new `AB_SCAN`.
+  Stop after two rounds.
 - Report any other FAIL in one line each. Those rules belong to the MeticaSDK integration itself, and this skill does not change them.
 
 ## Step 7 - Report
@@ -216,8 +229,10 @@ Copy this template and fill it in. Keep every heading and the table header as wr
 ````
 
 List every `ab_assignment_*` rule under Findings, PASS rows included, so the user sees all seven.
+With "validator: no result", the seven are the current scan's verdicts as FAIL and the remaining rules as the ADVISORY line from Step 6.
 Under every FAIL, write the `Fix at <game file>:<line>:` line with a real line number (the line the new code goes before) and then a `csharp` block with the exact lines to add, the user id expression included. A fix described only in words, or a fix line with no line number, is incomplete.
-Only when no game-code line runs before a studio wrapper does the flagged thing (the wrapper starts it from its own `RuntimeInitializeOnLoadMethod`), write `Fix in <package> (its owner changes it):` instead, with the code for the wrapper.
+Only when no game-code line can hold the fix, write `Fix in <package> (its owner changes it):` instead, with the code for the wrapper.
+The reference names the two cases: a studio wrapper that starts MAX from its own `RuntimeInitializeOnLoadMethod`, and a studio wrapper that creates the banner / MRec and takes no placement.
 
 ## Hard rules
 
@@ -227,4 +242,4 @@ Only when no game-code line runs before a studio wrapper does the flagged thing 
 - Never write a Remote Config fetch the game does not have, and never add an in-app default for `metica_assignment`.
 - One approval before the first write. Check-only mode writes nothing.
 - Never print API keys or SDK keys.
-- Every FAIL in the report has a `Fix at <game file>:<line>:` line (or `Fix in <package> (its owner changes it):` when no game-code line runs first) and a code block.
+- Every FAIL in the report has a `Fix at <game file>:<line>:` line (or `Fix in <package> (its owner changes it):` when no game-code line can hold the fix) and a code block.

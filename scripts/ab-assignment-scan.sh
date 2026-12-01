@@ -3,115 +3,134 @@
 # studio wrappers as JSON, with the verdicts a text search alone can decide (see references/ab-assignment.md,
 # "Scan verdicts").
 set -euo pipefail
+export LC_ALL=C
 
 PROJECT="${1:-}"
 [ -n "$PROJECT" ] && [ -d "$PROJECT" ] || { echo "usage: ab-assignment-scan.sh <unity-project-dir>" >&2; exit 2; }
-PROJECT="$(cd "$PROJECT" && pwd)"
+CDPATH='' cd -- "$PROJECT"
+export AB_SCAN_PROJECT="$PWD"
 
 CALL='[[:space:]]*\('
 PATTERN="MeticaSdk\.(Initialize|InitializeAsync|InitializeAnalytics)$CALL|MeticaInitConfig$CALL|MaxSdk\.(InitializeSdk|SetUserId)$CALL|ABAssignment\.[A-Za-z]+|AssignmentMode\.ClientManaged|TagPlacement$CALL|Create(Banner|MRec|Mrec)$CALL|Show(Banner|MRec|Mrec|Interstitial|Rewarded|RewardedAd|AppOpenAd)$CALL|(Banner|MRec|Mrec|Interstitial|Rewarded|AppOpen)\.Show$CALL|Set(Banner|MRec|Mrec)Placement$CALL"
-VENDOR='/Assets/(MeticaSdk|MaxSdk)/|/(Packages|PackageCache)/(com\.unity\.|com\.applovin\.|com\.google\.|com\.metica\.|com\.abassignment\.unity)'
+VENDOR='^Assets/(MeticaSdk|MaxSdk)/|^(Packages|Library/PackageCache)/(com\.unity\.|com\.applovin\.|com\.google\.|com\.metica\.|com\.abassignment\.unity)'
 
 roots=()
 for root in Assets Packages Library/PackageCache; do
-  [ -d "$PROJECT/$root" ] && roots+=("$PROJECT/$root")
+  [ -d "$root" ] && roots+=("$root")
 done
 
-AB_SCAN_COPIED_PACKAGE=""
-if [ -d "$PROJECT/Assets" ]; then
-  AB_SCAN_COPIED_PACKAGE="$(find "$PROJECT/Assets" -name 'AB.Assignment.asmdef' -exec dirname {} \;)"
+AB_SCAN_PACKAGE_COPY=""
+if [ -d Assets ]; then
+  AB_SCAN_PACKAGE_COPY="$(
+    find Assets -name 'AB.Assignment.asmdef' -exec dirname {} \; | sed 's|$|/|'
+    grep -rlaE --include='*.cs' 'namespace[[:space:]]+AB\.Assignment([^A-Za-z0-9_]|$)' Assets || true
+  )"
 fi
-export AB_SCAN_COPIED_PACKAGE
+export AB_SCAN_PACKAGE_COPY
 
 {
   if [ "${#roots[@]}" -gt 0 ]; then
-    grep -rnE --include='*.cs' "$PATTERN" "${roots[@]}" | grep -vE "$VENDOR" || true
+    grep -rnaE --include='*.cs' "$PATTERN" "${roots[@]}" | grep -avE "$VENDOR" || true
   fi
-} | LC_ALL=C sort -t: -k1,1 -k2,2n | awk -v project="$PROJECT/" '
+} | sort -t: -k1,1 -k2,2n | awk '
 function esc(s) {
-  gsub(/\\/, "\\\\", s); gsub(/"/, "\\\"", s); gsub(/\t/, " ", s)
-  gsub(/[\001-\010\013\014\016-\037\r]/, "", s)
+  gsub(/\\/, "&&", s); gsub(/"/, "\\\"", s); gsub(/\t/, " ", s); gsub(/[\001-\037]/, "", s)
   return s
 }
-function owner_of(rel,   parts, n, i) {
-  if (rel ~ /^Assets\/Samples\//) return "sample"
-  if (rel ~ /^Assets\//) return "game"
-  n = split(rel, parts, "/")
-  for (i = 1; i < n; i++) if (parts[i] == "Packages" || parts[i] == "PackageCache") { sub(/@.*/, "", parts[i + 1]); return "wrapper:" parts[i + 1] }
-  return "other"
+function clip(s) {
+  if (length(s) <= 240) return s
+  s = substr(s, 1, 240); sub(/[^ -~]+$/, "", s)
+  return s
 }
-function copied_package(rel,   dirs, n, i) {
-  n = split(ENVIRON["AB_SCAN_COPIED_PACKAGE"], dirs, "\n")
-  for (i = 1; i <= n; i++) if (dirs[i] != "" && index(rel, dirs[i] "/") == 1) return 1
+function owner_of(file,   parts, name) {
+  if (file ~ /^Assets\/Samples\//) return "sample"
+  if (file ~ /^Assets\//) return "game"
+  split(file, parts, "/")
+  name = (parts[1] == "Packages") ? parts[2] : parts[3]
+  sub(/@.*/, "", name)
+  return "wrapper:" name
+}
+function package_copy(file,   i) {
+  for (i = 1; i <= copies; i++) if (copy[i] != "" && index(file, copy[i]) == 1) return 1
   return 0
 }
-function add_site(list, site) { return list == "" ? site : list ", " site }
-{
-  first = index($0, ":"); path = substr($0, 1, first - 1); rest = substr($0, first + 1)
-  second = index(rest, ":"); line = substr(rest, 1, second - 1); text = substr(rest, second + 1)
-  code = text; sub(/^[ \t]+/, "", code)
-  if (code ~ /^(\/\/|\/\*|\*)/) next
-  rel = (index(path, project) == 1) ? substr(path, length(project) + 1) : path
-  if (copied_package(path)) next
-  site = rel ":" line
-  definition = (code ~ /^((public|private|internal|protected|static|async|override|virtual|sealed|extern)[ \t]+)+/ && code !~ /=>/) ? 1 : 0
-  kinds = ""
-  if (code ~ /MeticaSdk\.(Initialize|InitializeAsync)[ \t]*\(/) kinds = kinds ",\"metica_init\""
-  if (code ~ /MeticaSdk\.InitializeAnalytics[ \t]*\(/) kinds = kinds ",\"metica_init_analytics\""
-  if (code ~ /MeticaInitConfig[ \t]*\(/) kinds = kinds ",\"metica_init_config\""
-  if (code ~ /MaxSdk\.InitializeSdk[ \t]*\(/) kinds = kinds ",\"max_init\""
-  if (code ~ /MaxSdk\.SetUserId[ \t]*\(/) kinds = kinds ",\"max_set_user_id\""
-  if (code ~ /TagPlacement[ \t]*\(/) kinds = kinds ",\"tag_placement\""
-  if (code ~ /(^|[^A-Za-z0-9_])Create(Banner|MRec|Mrec)[ \t]*\(/) kinds = kinds ",\"banner_mrec_create\""
-  if (code ~ /(^|[^A-Za-z0-9_])Show(Banner|MRec|Mrec)[ \t]*\(|(^|[^A-Za-z0-9_])(Banner|MRec|Mrec)\.Show[ \t]*\(/) kinds = kinds ",\"banner_mrec_show\""
-  if (code ~ /Set(Banner|MRec|Mrec)Placement[ \t]*\(/) kinds = kinds ",\"banner_mrec_placement_setter\""
-  if (code ~ /(^|[^A-Za-z0-9_])Show(Interstitial|Rewarded|RewardedAd|AppOpenAd)[ \t]*\(|(^|[^A-Za-z0-9_])(Interstitial|Rewarded|AppOpen)\.Show[ \t]*\(/) kinds = kinds ",\"fullscreen_show\""
-  owner = owner_of(rel)
-  counts = !definition && (owner == "game" || owner ~ /^wrapper:/)
-  if (counts && code ~ /AssignmentMode\.ClientManaged/) client_managed = 1
-  scan = code
-  while (match(scan, /ABAssignment\.[A-Za-z]+/)) {
-    method = substr(scan, RSTART + 13, RLENGTH - 13)
-    kinds = kinds ",\"ABAssignment." method "\""
-    if (counts) ab_used = 1
-    if (counts && method == "Initialize") ab_initialize = 1
-    if (counts && method == "ReportRemoteConfig") ab_remote_config = 1
-    if (counts && method == "ReportAdsInit") ab_ads_init = 1
-    scan = substr(scan, RSTART + RLENGTH)
+function kinds_of(s,   list, name) {
+  s = " " s; list = ""
+  if (s ~ /[^A-Za-z0-9_]MeticaSdk\.(Initialize|InitializeAsync)[ \t]*\(/) list = list ",metica_init"
+  if (s ~ /[^A-Za-z0-9_]MeticaSdk\.InitializeAnalytics[ \t]*\(/) list = list ",metica_init_analytics"
+  if (s ~ /[^A-Za-z0-9_]MeticaInitConfig[ \t]*\(/) list = list ",metica_init_config"
+  if (s ~ /[^A-Za-z0-9_]MaxSdk\.InitializeSdk[ \t]*\(/) list = list ",max_init"
+  if (s ~ /[^A-Za-z0-9_]MaxSdk\.SetUserId[ \t]*\(/) list = list ",max_set_user_id"
+  if (s ~ /[^A-Za-z0-9_]TagPlacement[ \t]*\(/) list = list ",tag_placement"
+  if (s ~ /[^A-Za-z0-9_]Create(Banner|MRec|Mrec)[ \t]*\(/) list = list ",banner_mrec_create"
+  if (s ~ /[^A-Za-z0-9_](Show(Banner|MRec|Mrec)|(Banner|MRec|Mrec)\.Show)[ \t]*\(/) list = list ",banner_mrec_show"
+  if (s ~ /[^A-Za-z0-9_]Set(Banner|MRec|Mrec)Placement[ \t]*\(/) list = list ",banner_mrec_placement_setter"
+  if (s ~ /[^A-Za-z0-9_](Show(Interstitial|Rewarded|RewardedAd|AppOpenAd)|(Interstitial|Rewarded|AppOpen)\.Show)[ \t]*\(/) list = list ",fullscreen_show"
+  while (match(s, /[^A-Za-z0-9_]ABAssignment\.[A-Za-z]+/)) {
+    name = ",ABAssignment." substr(s, RSTART + 14, RLENGTH - 14)
+    if (index(list ",", name ",") == 0) list = list name
+    s = substr(s, RSTART + RLENGTH)
   }
+  return substr(list, 2)
+}
+function add_site(list, site) { return list == "" ? site : list ", " site }
+BEGIN { copies = split(ENVIRON["AB_SCAN_PACKAGE_COPY"], copy, "\n") }
+{
+  if (!match($0, /:[0-9]+:/)) next
+  file = substr($0, 1, RSTART - 1); line = substr($0, RSTART + 1, RLENGTH - 2); code = substr($0, RSTART + RLENGTH)
+  sub(/^[ \t]+/, "", code)
+  if (code ~ /^(\/\/|\/\*|\*)/ || ("/" file) ~ /\/\.|~\// || package_copy(file)) next
+  usage = code
+  if (code ~ /^((public|private|internal|protected|static|async|override|virtual|sealed|extern)[ \t]+)+/)
+    usage = match(code, /[={]/) ? substr(code, RSTART + 1) : ""
+  owner = owner_of(file); scope = (owner == "sample") ? "sample" : "live"
+  if (scope == "live" && usage ~ /AssignmentMode\.ClientManaged/) names_client_managed = 1
+  kinds = kinds_of(usage); definition = 0
+  if (kinds == "") { kinds = kinds_of(code); definition = 1 }
   if (kinds == "") next
-  hits = hits (hits == "" ? "" : ",\n") sprintf("    {\"file\": \"%s\", \"line\": %d, \"owner\": \"%s\", \"definition\": %s, \"kinds\": [%s], \"code\": \"%s\"}", esc(rel), line, esc(owner), definition ? "true" : "false", substr(kinds, 2), esc(substr(code, 1, 240)))
-  if (!counts) next
-  if (kinds ~ /"max_init"/) max_inits = add_site(max_inits, site)
-  if (kinds ~ /"max_set_user_id"/) set_user_ids = add_site(set_user_ids, site)
-  if (kinds ~ /"banner_mrec_placement_setter"/) placement_setter = 1
-  if (kinds ~ /"banner_mrec_(show|create)"/ && kinds !~ /"tag_placement"/) {
-    if (owner ~ /^wrapper:/ || code ~ /(MaxSdk|MeticaSdk)\./) untagged_banner = add_site(untagged_banner, site)
-    else unsure_banner = add_site(unsure_banner, site)
+  quoted = kinds; gsub(/,/, "\",\"", quoted)
+  hits = hits (hits == "" ? "" : ",\n") "    {\"file\": \"" esc(file) "\", \"line\": " line ", \"owner\": \"" esc(owner) "\", \"definition\": " (definition ? "true" : "false") ", \"kinds\": [\"" quoted "\"], \"code\": \"" esc(clip(code)) "\"}"
+  if (definition) next
+  site = file ":" line
+  n = split(kinds, kind, ",")
+  for (i = 1; i <= n; i++) seen[scope, kind[i]] = add_site(seen[scope, kind[i]], site)
+  if (scope == "sample") next
+  if (kinds ~ /ABAssignment\./) ab_used = 1
+  if (kinds ~ /banner_mrec_(show|create)/ && kinds !~ /tag_placement/) {
+    if ((" " usage) ~ /[^A-Za-z0-9_](MaxSdk|MeticaSdk\.Ads)\.(Create|Show)(Banner|MRec|Mrec)[ \t]*\(/) sdk_banners = add_site(sdk_banners, site)
+    else other_banners = add_site(other_banners, site)
   }
 }
 function verdict(rule, reason, sites) {
-  verdicts = verdicts (verdicts == "" ? "" : ",\n") sprintf("    {\"rule\": \"%s\", \"level\": \"FAIL\", \"reason\": \"%s\", \"sites\": \"%s\"}", rule, esc(reason), esc(sites))
+  verdicts = verdicts (verdicts == "" ? "" : ",\n") "    {\"rule\": \"" rule "\", \"level\": \"FAIL\", \"reason\": \"" esc(reason) "\", \"sites\": \"" esc(sites) "\"}"
 }
-function question(text) { questions = questions (questions == "" ? "" : ",\n") sprintf("    \"%s\"", esc(text)) }
+function question(text) { questions = questions (questions == "" ? "" : ",\n") "    \"" esc(text) "\"" }
+function missing(rule, reason, sites, call, kind) {
+  if (seen["sample", kind] == "") verdict(rule, reason, sites)
+  else question(call " is called only in sample code (" seen["sample", kind] "). Does game code call into that sample code? If it does not, " rule " fails: " reason ".")
+}
 END {
+  max_inits = seen["live", "max_init"]; set_user_ids = seen["live", "max_set_user_id"]
   if (max_inits != "" && set_user_ids == "")
-    verdict("ab_assignment_user_id_known", "MaxSdk.InitializeSdk runs and nothing in game code or studio wrappers calls MaxSdk.SetUserId, so the MAX route has no user id", max_inits)
+    missing("ab_assignment_user_id_known", "MaxSdk.InitializeSdk runs and nothing in game code or studio wrappers calls MaxSdk.SetUserId, so the MAX route has no user id", max_inits, "MaxSdk.SetUserId", "max_set_user_id")
   if (max_inits != "" && set_user_ids != "")
     question("Does MaxSdk.SetUserId (" set_user_ids ") run before MaxSdk.InitializeSdk (" max_inits ") on every MAX-route path, with the id the Metica route gets?")
-  if (untagged_banner != "" && !placement_setter)
-    verdict("ab_assignment_placements_tagged", "An ad banner or MRec is created or shown with no TagPlacement on that call and no banner / MRec placement setter anywhere", untagged_banner)
-  if (unsure_banner != "" && !placement_setter)
-    question("Are these ad banners or MRecs (" unsure_banner ")? An ad banner or MRec with no TagPlacement and no placement setter fails ab_assignment_placements_tagged.")
-  if (ab_used && !ab_initialize)
-    verdict("ab_assignment_initialized", "The game calls ABAssignment but never ABAssignment.Initialize", "")
-  if (ab_used && !client_managed && !ab_remote_config)
-    verdict("ab_assignment_remote_config_reported", "Automatic mode and no ABAssignment.ReportRemoteConfig call, so no device is ever assigned", "")
-  if (ab_used && !ab_ads_init)
-    verdict("ab_assignment_ads_init_reported", "No ABAssignment.ReportAdsInit call on either route", "")
-  printf "{\n  \"schema\": \"ab-assignment-scan\",\n  \"project\": \"%s\",\n", esc(substr(project, 1, length(project) - 1))
-  printf "  \"mode\": \"%s\",\n", client_managed ? "client-managed" : "automatic"
-  printf "  \"verdicts\": [\n%s\n  ],\n", verdicts
-  printf "  \"for_the_model\": [\n%s\n  ],\n", questions
-  printf "  \"hits\": [\n%s\n  ]\n}\n", hits
+  if (seen["live", "banner_mrec_placement_setter"] == "") {
+    if (sdk_banners != "")
+      missing("ab_assignment_placements_tagged", "A MaxSdk / MeticaSdk banner or MRec is created or shown and nothing in game code or studio wrappers calls a banner / MRec placement setter", sdk_banners, "A banner / MRec placement setter", "banner_mrec_placement_setter")
+    if (other_banners != "")
+      question("Are these ad banners or MRecs (" other_banners ")? An ad banner or MRec with no TagPlacement and no placement setter fails ab_assignment_placements_tagged.")
+  }
+  client_managed = names_client_managed && seen["live", "ABAssignment.SetAssignmentMode"] != ""
+  if (ab_used && seen["live", "ABAssignment.Initialize"] == "")
+    missing("ab_assignment_initialized", "The game calls ABAssignment but never ABAssignment.Initialize", "", "ABAssignment.Initialize", "ABAssignment.Initialize")
+  if (ab_used && !client_managed && seen["live", "ABAssignment.ReportRemoteConfig"] == "")
+    missing("ab_assignment_remote_config_reported", "Automatic mode and no ABAssignment.ReportRemoteConfig call, so no device is ever assigned", "", "ABAssignment.ReportRemoteConfig", "ABAssignment.ReportRemoteConfig")
+  if (ab_used && seen["live", "ABAssignment.ReportAdsInit"] == "")
+    missing("ab_assignment_ads_init_reported", "No ABAssignment.ReportAdsInit call on either route", "", "ABAssignment.ReportAdsInit", "ABAssignment.ReportAdsInit")
+  print "{\n  \"schema\": \"ab-assignment-scan\",\n  \"project\": \"" esc(ENVIRON["AB_SCAN_PROJECT"]) "\","
+  print "  \"mode\": \"" (client_managed ? "client-managed" : "automatic") "\","
+  print "  \"verdicts\": [\n" verdicts "\n  ],"
+  print "  \"for_the_model\": [\n" questions "\n  ],"
+  print "  \"hits\": [\n" hits "\n  ]\n}"
 }'

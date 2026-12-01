@@ -8,19 +8,21 @@ public static class Boot
 
     static void SetAdUserId(string id) => MaxSdk.SetUserId(id);
 
+    static void ReportStart() { ABAssignment.ReportAdsInit(AdsInitStage.Started); }
+
     public static void StartAds()
     {
-        ABAssignment.ReportRemoteConfig(RemoteConfigStatus.Success, null, null);
+        ABAssignmentSample.ABAssignmentRemoteConfig.Fetch();
         if (ABAssignment.Current.RunMetica) return;
         SetAdUserId(ABAssignment.UserId);
-        ABAssignment.ReportAdsInit(AdsInitStage.Started);
+        ReportStart();
         MaxSdk.InitializeSdk ();
     }
 
-    public static void ShowOffer(Offer offer)
-    {
+    public static void ShowBanner(Offer offer) {
         PromoBanner.Show(offer);
         shopUi.ShowBanner(offer);
+        if (MeticaSdk.IsInitialized) shopUi.ShowBanner(offer);
         // MaxSdk.InitializeSdk(); comment only
     }
 }

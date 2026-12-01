@@ -165,11 +165,14 @@ each verdict. It shells out for the Unity batch compile (`scripts/compile-check.
 `scripts/ab-assignment-scan.sh <project>` prints one JSON object; the `ab-assignment` skill saves it and passes its path to the validator as `AB_SCAN`.
 
 - `schema`: `"ab-assignment-scan"`; `project`: the absolute project path.
-- `mode`: `automatic` | `client-managed`.
-- Key order: `verdicts`, `for_the_model`, then `hits`, so a truncated read keeps the verdicts. A folder holding `AB.Assignment.asmdef` (the package's own source copied into `Assets/`) is skipped.
-- `hits[]`: `{ file, line, owner, definition, kinds[], code }`. `file` is relative to the project; `owner` is `game`, `sample` (under `Assets/Samples/`; never counted for a verdict), `wrapper:<package>` or `other`; `definition` is true for a method signature line; `kinds` holds `metica_init`, `metica_init_analytics`, `metica_init_config`, `max_init`, `max_set_user_id`, `tag_placement`, `banner_mrec_create`, `banner_mrec_show`, `banner_mrec_placement_setter`, `fullscreen_show` and `ABAssignment.<Method>`.
+- `mode`: `client-managed` when game code or a studio wrapper calls `ABAssignment.SetAssignmentMode` and names `AssignmentMode.ClientManaged`; otherwise `automatic`.
+- Key order: `verdicts`, `for_the_model`, then `hits`, so a truncated read keeps the verdicts.
+- Scanned: `.cs` files under `Assets/`, `Packages/` and `Library/PackageCache/`.
+  Skipped: `Assets/MeticaSdk/`, `Assets/MaxSdk/`, the Unity, AppLovin, Google and Metica packages, paths Unity does not import (a folder ending in `~`, a name starting with `.`), and the AB Assignment package's own source copied into `Assets/` (a folder holding `AB.Assignment.asmdef`, or a file declaring `namespace AB.Assignment`).
+- `hits[]`: `{ file, line, owner, definition, kinds[], code }`. `file` is relative to the project; `owner` is `game`, `sample` (under `Assets/Samples/`) or `wrapper:<package>`; `definition` is true when the line only declares a method with a scanned name; `code` is the line, cut at 240 bytes; `kinds` holds `metica_init`, `metica_init_analytics`, `metica_init_config`, `max_init`, `max_set_user_id`, `tag_placement`, `banner_mrec_create`, `banner_mrec_show`, `banner_mrec_placement_setter`, `fullscreen_show` and `ABAssignment.<Method>`.
+- Only a hit with `definition` false and an owner of `game` or `wrapper:<package>` decides a verdict.
 - `verdicts[]`: `{ rule, level: "FAIL", reason, sites }`, final per "Scan verdicts" in `references/ab-assignment.md`.
-- `for_the_model[]`: questions the scan cannot decide, answered with that file's decision rule for call order.
+- `for_the_model[]`: questions the scan cannot decide: the call order of `MaxSdk.SetUserId` and `MaxSdk.InitializeSdk`, banner-like calls outside the `MaxSdk` / `MeticaSdk.Ads` API, and a call found only in sample code.
 
 ---
 

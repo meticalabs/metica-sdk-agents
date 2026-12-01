@@ -29,7 +29,7 @@ message is exactly one fenced ` ```json ` block** (`"schema": "validator"`) and 
 
 - `PROJECT` — absolute path to a Unity project root (contains `Assets/`, `ProjectSettings/`).
 - `PLUGIN_DIR` *(optional)* - absolute path to this plugin. When given, use it and skip the resolver loop in Setup.
-- `AB_SCAN` *(optional)* - absolute path to the JSON that `scripts/ab-assignment-scan.sh` wrote for this project. The `ab-assignment` skill passes it.
+- `AB_SCAN` *(optional)* - absolute shell path to the JSON that `scripts/ab-assignment-scan.sh` wrote for this project. The `ab-assignment` skill passes it.
 - `MAX_MODE` *(optional context)* — `replace` (assumed when unstated) | `switchable`. The integrator passes `switchable` when its run generated `MeticaAdService.UseMetica`-gated call sites. Context only: the max-API rules' switchable exemption is verified by reading the gate in the code, never taken from this hint.
 
 Validation is uniform — the checks apply identically whether or not
@@ -496,11 +496,15 @@ Read that file first: it holds each rule's reason, the accepted code shapes, the
 When the package is absent, emit none of these rows.
 
 Start from the scan.
-Read the JSON at `AB_SCAN`; when the Task prompt gives none, run `bash "$PLUGIN_DIR/scripts/ab-assignment-scan.sh" "$PROJECT"` and read its output.
-Its `hits` are the call sites every rule below works from, game code and studio wrappers included: read each cited line and its method instead of searching again.
+When the Task prompt gives `AB_SCAN`, print the JSON with `cat "<AB_SCAN path>"` in bash; when it gives none, run `bash "$PLUGIN_DIR/scripts/ab-assignment-scan.sh" "$PROJECT"` and read its output.
+Its `hits` are the call sites every rule below works from, game code and studio wrappers included: read each cited line and its method instead of searching for those call sites again.
+A hit with `definition: true` is a method declaration, not a call, and a hit with owner `sample` counts only when game code calls into it.
+To find what calls a method, run a grep on `$PROJECT/Assets` for the method's name.
 The scan does not list Remote Config code: for `ab_assignment_remote_config_reported`, run `grep -rnE --include='*.cs' 'FetchAsync|ActivateAsync|SetDefaultsAsync|FetchAndActivate' "$PROJECT/Assets"` and read the hits.
-Its `verdicts` are final ("Scan verdicts" in the reference): emit each one as a FAIL row on its rule, with the scan's sites as evidence and the fix at the game-code call, and never as PASS; it becomes ADVISORY only a cited `file:line` shows that the flagged site is not a live ad call (sample or test code, a string, a non-ad UI call) or that the calls the verdict looks for live in code the scan cannot read (a compiled plugin): then the row is ADVISORY, with `unresolved` naming that `file:line`.
-Answer each `for_the_model` question with the reference's decision rule for call order, and judge the rest of each rule from the code.
+Its `verdicts` are final ("Scan verdicts" in the reference): emit each one as a FAIL row on its rule, with the scan's sites as evidence and the fix at the game-code call.
+Never emit a scan verdict as PASS.
+Its one way out is the reference's scan exit: the row is then ADVISORY, and its `unresolved` names the `file:line` the scan exit asks for.
+Answer each `for_the_model` question from the code, a call-order question with the reference's decision rule, and judge the rest of each rule from the code.
 When the package is installed but the game code never references `ABAssignment`, emit a single `ab_assignment_initialized` ADVISORY row: the package is not wired yet, and the `ab-assignment` skill wires it.
 When only the legacy package id is present, emit a single `ab_assignment_initialized` ADVISORY row that names the upgrade.
 In client-managed mode, `ab_assignment_remote_config_reported` is a single N/A PASS row, and "the decision" below is the game's own split as reported with `ReportClientAssignment`.

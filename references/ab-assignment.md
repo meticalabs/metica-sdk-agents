@@ -149,17 +149,34 @@ ABAssignment.ReportCustomId(<GameId>, "player_id");   // stable id: on every lau
 ## Scan verdicts
 
 `scripts/ab-assignment-scan.sh <project>` lists every MeticaSDK init, `MeticaInitConfig`, `MaxSdk.InitializeSdk`, `MaxSdk.SetUserId`, `ABAssignment.*` call, `TagPlacement`, and banner / MRec create, show and placement setter in game code and studio wrappers, as JSON with `file:line`.
-Its `verdicts` are final: a text search proves them, so neither the skill nor the validator may turn one into PASS, and into ADVISORY only a cited `file:line` shows that the flagged site is not a live ad call (sample or test code, a string, a non-ad UI call) or that the calls the verdict looks for live in code the scan cannot read (a compiled plugin): then the row is ADVISORY, with `unresolved` naming that `file:line`.
+It reads `.cs` source one line at a time.
+It sees no compiled plugin and no call split across two lines.
+A hit with `definition: true` is a method declaration, not a call.
+A hit with owner `sample` (code under `Assets/Samples/`) never decides a verdict: when a call exists only there, the scan asks in `for_the_model` whether game code calls into it.
+
+Its `verdicts` are final, because a text search proves them.
+Neither the skill nor the validator turns one into PASS.
+A verdict has one exit, the **scan exit**, and it leads to ADVISORY only.
+Take the scan exit only after you read a `file:line` that shows one of these two things:
+
+- **The flagged site is not live code:** it is test or editor code, a string, or inside a block comment.
+- **The call the verdict reports as missing is out of the scan's sight:** it is in source the scan did not match (cite the call), or game code on that route calls into a compiled plugin or a package with no source in the project (cite that game-code call).
+
+The row is then ADVISORY, and its `unresolved` names the cited `file:line` and what it shows.
+With no such `file:line`, the verdict stays FAIL.
 
 | Scan fact | Rule | Verdict |
 |---|---|---|
 | A `MaxSdk.InitializeSdk` call and no `MaxSdk.SetUserId` call anywhere | `ab_assignment_user_id_known` | FAIL. Fix: `MaxSdk.SetUserId(<id the Metica route gets>)` in game code, before the call that starts MAX. |
-| A `MaxSdk` / `MeticaSdk` banner / MRec create or show, or one inside a studio wrapper, with no `TagPlacement` on that call and no banner / MRec placement setter anywhere (any other banner-like call is a question for the model) | `ab_assignment_placements_tagged` | FAIL. Fix at the game-code call: `ABAssignment.TagPlacement(null)` as the placement, or a placement setter after the create. When only a studio wrapper creates the banner, say that its owner adds the setter. |
+| A `MaxSdk` or `MeticaSdk.Ads` banner / MRec create or show, in game code or a studio wrapper, and no banner / MRec placement setter call anywhere | `ab_assignment_placements_tagged` | FAIL. Fix in game code: a placement setter after the create, with `ABAssignment.TagPlacement(...)` as the placement. When a studio wrapper creates the banner, pass the tagged placement to the wrapper call that takes one; when it takes none, say that the wrapper's owner adds the setter. |
 | `ABAssignment` is used and `ABAssignment.Initialize` is never called | `ab_assignment_initialized` | FAIL |
 | Automatic mode and no `ABAssignment.ReportRemoteConfig` call | `ab_assignment_remote_config_reported` | FAIL |
 | No `ABAssignment.ReportAdsInit` call | `ab_assignment_ads_init_reported` | FAIL |
 
+Any other banner-like call (a name such as `ShowBanner` or `Banner.Show` outside the `MaxSdk` / `MeticaSdk.Ads` API) is a question in `for_the_model`: the name alone does not prove an ad.
+
 The scan's `for_the_model` list holds what text cannot decide.
+Answer each question from the code, then judge its rule from the answer.
 For call order across files, events and callbacks, use this decision rule:
 
 - **PASS** when you can cite each step of a chain (≥2 evidence entries) that runs the call first on every path: earlier in the same method, an earlier step of an ordered boot sequence (an enum or list that fixes the order), or an `await` that completes before the other call starts.
