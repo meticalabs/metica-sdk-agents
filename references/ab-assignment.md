@@ -149,12 +149,12 @@ ABAssignment.ReportCustomId(<GameId>, "player_id");   // stable id: on every lau
 ## Scan verdicts
 
 `scripts/ab-assignment-scan.sh <project>` lists every MeticaSDK init, `MeticaInitConfig`, `MaxSdk.InitializeSdk`, `MaxSdk.SetUserId`, `ABAssignment.*` call, `TagPlacement`, and banner / MRec create, show and placement setter in game code and studio wrappers, as JSON with `file:line`.
-Its `verdicts` are final: a text search proves them, so neither the skill nor the validator may turn one into ADVISORY or PASS.
+Its `verdicts` are final: a text search proves them, so neither the skill nor the validator may turn one into PASS, and into ADVISORY only a cited `file:line` shows that the flagged site is not a live ad call (sample or test code, a string, a non-ad UI call) or that the calls the verdict looks for live in code the scan cannot read (a compiled plugin): then the row is ADVISORY, with `unresolved` naming that `file:line`.
 
 | Scan fact | Rule | Verdict |
 |---|---|---|
 | A `MaxSdk.InitializeSdk` call and no `MaxSdk.SetUserId` call anywhere | `ab_assignment_user_id_known` | FAIL. Fix: `MaxSdk.SetUserId(<id the Metica route gets>)` in game code, before the call that starts MAX. |
-| A banner / MRec create or show with no `TagPlacement` on that call, and no banner / MRec placement setter anywhere | `ab_assignment_placements_tagged` | FAIL. Fix at the game-code call: `ABAssignment.TagPlacement(null)` as the placement, or a placement setter after the create. When only a studio wrapper creates the banner, say that its owner adds the setter. |
+| A `MaxSdk` / `MeticaSdk` banner / MRec create or show, or one inside a studio wrapper, with no `TagPlacement` on that call and no banner / MRec placement setter anywhere (any other banner-like call is a question for the model) | `ab_assignment_placements_tagged` | FAIL. Fix at the game-code call: `ABAssignment.TagPlacement(null)` as the placement, or a placement setter after the create. When only a studio wrapper creates the banner, say that its owner adds the setter. |
 | `ABAssignment` is used and `ABAssignment.Initialize` is never called | `ab_assignment_initialized` | FAIL |
 | Automatic mode and no `ABAssignment.ReportRemoteConfig` call | `ab_assignment_remote_config_reported` | FAIL |
 | No `ABAssignment.ReportAdsInit` call | `ab_assignment_ads_init_reported` | FAIL |
@@ -164,6 +164,7 @@ For call order across files, events and callbacks, use this decision rule:
 
 - **PASS** when you can cite each step of a chain (≥2 evidence entries) that runs the call first on every path: earlier in the same method, an earlier step of an ordered boot sequence (an enum or list that fixes the order), or an `await` that completes before the other call starts.
 - **FAIL** when the code shows the opposite order: the call sits in a completion callback of the other (`OnSdkInitializedEvent`, after the `await` that started it), or only on the other route.
+- **FAIL** as well when all the code is in the project and no cited step fixes the order (for example the two calls in the `Start()` of two unrelated components).
 - **ADVISORY** with `unresolved` only when a step of the chain is in code that is not in the project (a compiled plugin, a package whose source is absent).
 
 ## Examples

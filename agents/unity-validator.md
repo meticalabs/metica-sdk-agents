@@ -498,7 +498,8 @@ When the package is absent, emit none of these rows.
 Start from the scan.
 Read the JSON at `AB_SCAN`; when the Task prompt gives none, run `bash "$PLUGIN_DIR/scripts/ab-assignment-scan.sh" "$PROJECT"` and read its output.
 Its `hits` are the call sites every rule below works from, game code and studio wrappers included: read each cited line and its method instead of searching again.
-Its `verdicts` are final ("Scan verdicts" in the reference): emit each one as a FAIL row on its rule, with the scan's sites as evidence and the fix at the game-code call, and never as ADVISORY or PASS.
+The scan does not list Remote Config code: for `ab_assignment_remote_config_reported`, run `grep -rnE --include='*.cs' 'FetchAsync|ActivateAsync|SetDefaultsAsync|FetchAndActivate' "$PROJECT/Assets"` and read the hits.
+Its `verdicts` are final ("Scan verdicts" in the reference): emit each one as a FAIL row on its rule, with the scan's sites as evidence and the fix at the game-code call, and never as PASS; it becomes ADVISORY only a cited `file:line` shows that the flagged site is not a live ad call (sample or test code, a string, a non-ad UI call) or that the calls the verdict looks for live in code the scan cannot read (a compiled plugin): then the row is ADVISORY, with `unresolved` naming that `file:line`.
 Answer each `for_the_model` question with the reference's decision rule for call order, and judge the rest of each rule from the code.
 When the package is installed but the game code never references `ABAssignment`, emit a single `ab_assignment_initialized` ADVISORY row: the package is not wired yet, and the `ab-assignment` skill wires it.
 When only the legacy package id is present, emit a single `ab_assignment_initialized` ADVISORY row that names the upgrade.
