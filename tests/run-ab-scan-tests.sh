@@ -47,7 +47,7 @@ check "a one-line method body is listed as a call" \
 check "a space before the parenthesis still finds MaxSdk.InitializeSdk" \
   'has "$WORK/edge.json" "\"max_init\""'
 check "banner-like calls outside the SDK API are one question, in game code and in a package" \
-  'has "$WORK/edge.json" "Are these ad banners or MRecs (Assets/Game/Boot.cs:24, Assets/Game/Boot.cs:25, Packages/com.lumify.shop/Runtime/Shop.cs:3)?"'
+  'has "$WORK/edge.json" "Are these ad banners or MRecs (Assets/Game/Boot.cs:24, Assets/Game/Boot.cs:25, Packages/com.studio.shop/Runtime/Shop.cs:3)?"'
 check "a method declaration is listed as a definition" \
   'has "$WORK/edge.json" "\"line\": 22, \"owner\": \"game\", \"definition\": true"'
 check "PromoBanner.Show is not a banner hit" \
