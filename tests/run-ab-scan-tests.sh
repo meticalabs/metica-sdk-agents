@@ -30,6 +30,23 @@ check "fixed version has no verdicts" '[ "$(verdict_count "$WORK/after.json")" -
 check "fixed version asks the model one question, about call order" \
   '[ "$(question_count "$WORK/after.json")" -eq 1 ] && has "$WORK/after.json" "Does MaxSdk.SetUserId (Assets/Game/Scripts/AdsManager.cs:46) run before"'
 
+check "a project with every manifest package on disk has no unscanned-package question" \
+  '! has "$WORK/before.json" "the scan did not read them"'
+
+cp -R "$FIX/before" "$WORK/unfetched"
+mkdir -p "$WORK/unfetched/Packages/StudioEmbedded"
+printf '{\n  "name": "com.studio.embedded",\n  "version": "1.0.0"\n}\n' > "$WORK/unfetched/Packages/StudioEmbedded/package.json"
+sed -i.bak 's|"com.northwind.adkit": |"com.studio.missing": "1.0.0",\
+    "com.studio.local": "file:../../Local/com.studio.local",\
+    "com.studio.embedded": "file:StudioEmbedded",\
+    "com.northwind.adkit": |' "$WORK/unfetched/Packages/manifest.json"
+rm "$WORK/unfetched/Packages/manifest.json.bak"
+bash "$SCAN" "$WORK/unfetched" > "$WORK/unfetched.json"
+check "manifest packages with no source on disk are one question, vendor and on-disk packages left out" \
+  'has "$WORK/unfetched.json" "\"Packages/manifest.json lists com.studio.missing, com.studio.local, and no source for them is under Packages/ or Library/PackageCache/"'
+check "unscanned packages do not remove a verdict" \
+  '[ "$(verdict_count "$WORK/unfetched.json")" -eq 1 ] && has "$WORK/unfetched.json" "\"rule\": \"ab_assignment_user_id_known\""'
+
 mkdir -p "$WORK/My Game (1)"
 cp -R "$FIX/edge/." "$WORK/My Game (1)/"
 {
@@ -82,8 +99,10 @@ check "SetAssignmentMode split across two lines is client-managed, with no Remot
 bash "$SCAN" "$FIX/vendored" > "$WORK/vendored.json"
 check "a wrapper's bundled SDK copy and tests do not hide the banner placement FAIL" \
   'flat "$WORK/vendored.json" | grep -q "\"rule\": \"ab_assignment_placements_tagged\", \"level\": \"FAIL\", \"reason\": \"[^\"]*\", \"sites\": \"Library/PackageCache/com.studio.ads@1a2b3c/Runtime/StudioAds.cs:6\"" && [ "$(verdict_count "$WORK/vendored.json")" -eq 1 ]'
-check "folders with an SDK asmdef, MeticaSdk / MaxSdk folders and Tests are skipped" \
+check "folders with an SDK asmdef and Tests are skipped" \
   '! has "$WORK/vendored.json" "/Vendor/" && ! has "$WORK/vendored.json" "/Tests/"'
+check "a wrapper's own code in a MeticaSdk folder is scanned" \
+  'has "$WORK/vendored.json" "\"file\": \"Library/PackageCache/com.studio.ads@1a2b3c/Runtime/MeticaSdk/StudioMeticaRoute.cs\", \"line\": 3, \"owner\": \"wrapper:com.studio.ads\", \"definition\": false, \"kinds\": [\"metica_init\"]"'
 check "an interface method declaration is a definition, not a setter call" \
   'has "$WORK/vendored.json" "\"line\": 3, \"owner\": \"game\", \"definition\": true, \"kinds\": [\"banner_mrec_placement_setter\"]"'
 check "SetAssignmentMode(Automatic) next to a ClientManaged comparison stays automatic" \
