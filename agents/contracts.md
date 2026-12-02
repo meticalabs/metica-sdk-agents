@@ -75,7 +75,7 @@ each verdict. It shells out for the Unity batch compile (`scripts/compile-check.
 
 **Allowed values:**
 - `status`: `PASS`, `FAIL`
-- `warnings`: array of human-readable warning strings. Currently always emitted as `[]`.
+- `warnings`: array of human-readable strings, one per problem no rule covers, each with its `file:line`; `[]` when there is none.
 - `checks[].level`: `PASS`, `FAIL`, `ADVISORY`, `WARN` (`WARN` is a non-blocking "could not verify" signal, used by `compiles_cleanly` when the compile is skipped; like `ADVISORY` it does not affect `status`).
 - `checks[].rule`: short snake_case identifier (e.g. `privacy_before_init`, `init_count`, `rewarded_callbacks_subscribed`).
 - `checks[].location`: `<path>:<line>` (or `""` when scope-wide). The path component is **opaque** — pass it through to the user verbatim; do not parse or join against it. To separate the line number, split on the **last** `:` (the path itself may contain a colon — e.g. a Windows drive letter `C:\...` — but the line number never does, so the last `:` is the right boundary).
@@ -165,11 +165,11 @@ each verdict. It shells out for the Unity batch compile (`scripts/compile-check.
 `scripts/ab-assignment-scan.sh <project>` prints one JSON object; the `ab-assignment` skill saves it and passes its path to the validator as `AB_SCAN`.
 
 - `schema`: `"ab-assignment-scan"`; `project`: the absolute project path.
-- `mode`: `client-managed` when game code or a studio wrapper calls `ABAssignment.SetAssignmentMode` and names `AssignmentMode.ClientManaged`; otherwise `automatic`.
+- `mode`: `client-managed` when a `ABAssignment.SetAssignmentMode` call in game code or a studio wrapper passes `AssignmentMode.ClientManaged`; `unknown` when such a call passes neither `ClientManaged` nor `Automatic` (a variable: `for_the_model` then asks, and the Remote Config verdict is left out); otherwise `automatic`.
 - Key order: `verdicts`, `for_the_model`, then `hits`, so a truncated read keeps the verdicts.
 - Scanned: `.cs` files under `Assets/`, `Packages/` and `Library/PackageCache/`.
   Skipped: `Assets/MeticaSdk/`, `Assets/MaxSdk/`, the Unity, AppLovin, Google and Metica packages, paths Unity does not import (a folder ending in `~`, a name starting with `.`), and the AB Assignment package's own source copied into `Assets/` (a folder holding `AB.Assignment.asmdef`, or a file declaring `namespace AB.Assignment`).
-- `hits[]`: `{ file, line, owner, definition, kinds[], code }`. `file` is relative to the project; `owner` is `game`, `sample` (under `Assets/Samples/`) or `wrapper:<package>`; `definition` is true when the line only declares a method with a scanned name; `code` is the line, cut at 240 bytes; `kinds` holds `metica_init`, `metica_init_analytics`, `metica_init_config`, `max_init`, `max_set_user_id`, `tag_placement`, `banner_mrec_create`, `banner_mrec_show`, `banner_mrec_placement_setter`, `fullscreen_show` and `ABAssignment.<Method>`.
+- `hits[]`: `{ file, line, owner, definition, kinds[], code }`. `file` is relative to the project; `owner` is `game`, `sample` (under `Assets/Samples/`) or `wrapper:<package>`; `definition` is true when the line only declares a method with a scanned name; `code` is the line, cut at 240 bytes, with string literals of 20 or more letters, digits, `-` and `_` replaced by `"<redacted>"` (keys stay out of the transcript); the scan skips `Tests`, `Editor`, `MeticaSdk` and `MaxSdk` folders, folders holding `AB.Assignment.asmdef`, `Metica.SDK.asmdef`, `Metica.Core.asmdef` or `MaxSdk.Scripts.asmdef` (an SDK copy bundled in a wrapper), comments, and folders Unity does not import; `kinds` holds `metica_init`, `metica_init_analytics`, `metica_init_config`, `max_init`, `max_set_user_id`, `tag_placement`, `banner_mrec_create`, `banner_mrec_show`, `banner_mrec_placement_setter`, `fullscreen_show` and `ABAssignment.<Method>`.
 - Only a hit with `definition` false and an owner of `game` or `wrapper:<package>` decides a verdict.
 - `verdicts[]`: `{ rule, level: "FAIL", reason, sites }`, final per "Scan verdicts" in `references/ab-assignment.md`.
 - `for_the_model[]`: questions the scan cannot decide: the call order of `MaxSdk.SetUserId` and `MaxSdk.InitializeSdk`, banner-like calls outside the `MaxSdk` / `MeticaSdk.Ads` API, and a call found only in sample code.

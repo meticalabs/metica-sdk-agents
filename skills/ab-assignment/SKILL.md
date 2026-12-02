@@ -33,6 +33,8 @@ done
 [ -n "$PLUGIN_DIR" ] || { echo "Could not locate metica-sdk-agents plugin root. Set METICA_SDK_AGENTS_DIR to the plugin path and retry." >&2; exit 1; }
 ```
 
+Run it with `echo "PLUGIN_DIR=$PLUGIN_DIR"` at the end. Every command runs in a fresh shell, so write that absolute path, and the absolute `PROJECT` path from Step 1, in place of `$PLUGIN_DIR` and `$PROJECT` in every later command.
+
 ## Read the rules first
 
 Read `$PLUGIN_DIR/references/ab-assignment.md` completely before anything else.
@@ -61,11 +63,13 @@ Take each line you add from its "Code shapes" section.
 
    When both routes have a hit, continue, and say where each init is (game code, or wrapper `<package name>` reached from `<game file:line>`).
    When a route has no hit:
+   - `Library/PackageCache` missing (a fresh clone): packages in `Packages/manifest.json` that are not under `Packages/` are not on disk, so a studio wrapper and its init are invisible. List those packages, tell the user to open the project in Unity once so they are fetched, and stop; never conclude that a route is missing.
    - Check-only mode: record it as a finding and continue. The validator reports it.
    - Wire mode, no Metica route: stop and tell the user to run the `unity-integrator` agent first. With the package installed, the integrator keeps the game's MAX path.
    - Wire mode, no MAX route: stop, because the Baseline group has nothing to run. The user restores it (the `pre-metica-integration` git tag holds the original) or re-runs the integrator with `MAX_MODE=switchable`.
 5. **Mode.** Read `mode` in the scan.
    With `client-managed` the game owns the split: run check only, and say why.
+   With `unknown`, answer the scan's question about the `SetAssignmentMode` argument by reading the code, and continue in the mode it sets.
 
 ## Step 2 - Discover
 
@@ -206,6 +210,7 @@ Copy this template and fill it in. Keep every heading and the table header as wr
 ## Other validator FAILs
 
 - `<rule id>` at `<file:line>`: <one line>.
+- Warning: <each validator `warnings` entry, as given>.
 
 ## Wired (wire mode)
 

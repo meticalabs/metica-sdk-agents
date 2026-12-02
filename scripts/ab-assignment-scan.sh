@@ -11,7 +11,7 @@ CDPATH='' cd -- "$PROJECT"
 export AB_SCAN_PROJECT="$PWD"
 
 CALL='[[:space:]]*\('
-PATTERN="MeticaSdk\.(Initialize|InitializeAsync|InitializeAnalytics)$CALL|MeticaInitConfig$CALL|MaxSdk\.(InitializeSdk|SetUserId)$CALL|ABAssignment\.[A-Za-z]+|AssignmentMode\.ClientManaged|TagPlacement$CALL|Create(Banner|MRec|Mrec)$CALL|Show(Banner|MRec|Mrec|Interstitial|Rewarded|RewardedAd|AppOpenAd)$CALL|(Banner|MRec|Mrec|Interstitial|Rewarded|AppOpen)\.Show$CALL|Set(Banner|MRec|Mrec)Placement$CALL"
+PATTERN="MeticaSdk\.(Initialize|InitializeAsync|InitializeAnalytics)$CALL|MeticaInitConfig$CALL|MaxSdk\.(InitializeSdk|SetUserId)$CALL|ABAssignment\.[A-Za-z]+|TagPlacement$CALL|Create(Banner|MRec|Mrec)$CALL|Show(Banner|MRec|Mrec|Interstitial|Rewarded|RewardedAd|AppOpenAd)$CALL|(Banner|MRec|Mrec|Interstitial|Rewarded|AppOpen)\.Show$CALL|Set(Banner|MRec|Mrec)Placement$CALL"
 VENDOR='^Assets/(MeticaSdk|MaxSdk)/|^(Packages|Library/PackageCache)/(com\.unity\.|com\.applovin\.|com\.google\.|com\.metica\.|com\.abassignment\.unity)'
 
 roots=()
@@ -20,10 +20,11 @@ for root in Assets Packages Library/PackageCache; do
 done
 
 AB_SCAN_PACKAGE_COPY=""
-if [ -d Assets ]; then
+if [ "${#roots[@]}" -gt 0 ]; then
   AB_SCAN_PACKAGE_COPY="$(
-    find Assets -name 'AB.Assignment.asmdef' -exec dirname {} \; | sed 's|$|/|'
-    grep -rlaE --include='*.cs' 'namespace[[:space:]]+AB\.Assignment([^A-Za-z0-9_]|$)' Assets || true
+    find "${roots[@]}" \( -name 'AB.Assignment.asmdef' -o -name 'Metica.SDK.asmdef' -o -name 'Metica.Core.asmdef' \
+      -o -name 'MaxSdk.Scripts.asmdef' \) -exec dirname {} \; | sed 's|$|/|'
+    if [ -d Assets ]; then grep -rlaE --include='*.cs' 'namespace[[:space:]]+AB\.Assignment([^A-Za-z0-9_]|$)' Assets || true; fi
   )"
 fi
 export AB_SCAN_PACKAGE_COPY
@@ -73,29 +74,67 @@ function kinds_of(s,   list, name) {
   }
   return substr(list, 2)
 }
+function declares(code,   first) {
+  if (!match(code, /^[A-Za-z_][][A-Za-z0-9_.<>,?]*[ \t]+[A-Za-z_][A-Za-z0-9_]*[ \t]*\(/)) return 0
+  first = code; sub(/[ \t].*/, "", first)
+  return first !~ /^(return|await|new|yield|throw|else|case|in|is|as|not|and|or|do|goto)$/
+}
+function body_of(code,   rest) {
+  while (1) {
+    rest = code; sub(/^[ \t{]+/, "", rest)
+    sub(/^((public|private|internal|protected|static|async|override|virtual|sealed|extern|abstract|partial|unsafe)[ \t]+)+/, "", rest)
+    if (rest !~ /^(interface|class|struct|record|enum)[ \t]/ && !declares(rest)) return code
+    code = match(rest, /[={]/) ? substr(rest, RSTART + 1) : ""
+  }
+}
+function redact(s,   out, literal) {
+  out = ""
+  while (match(s, /"[A-Za-z0-9_-]+"/)) {
+    literal = substr(s, RSTART, RLENGTH)
+    out = out substr(s, 1, RSTART - 1) (RLENGTH >= 22 ? "\"<redacted>\"" : literal)
+    s = substr(s, RSTART + RLENGTH)
+  }
+  return out s
+}
+function call_text(file, line, name,   text, current, n, start) {
+  text = ""; n = 0
+  while ((getline current < file) > 0) {
+    n++
+    if (n < line) continue
+    text = text " " current
+    start = index(text, name)
+    if (start && index(substr(text, start), ")")) break
+    if (n >= line + 5) break
+  }
+  close(file)
+  text = substr(text, index(text, name))
+  return substr(text, 1, index(text, ")"))
+}
 function add_site(list, site) { return list == "" ? site : list ", " site }
 BEGIN { copies = split(ENVIRON["AB_SCAN_PACKAGE_COPY"], copy, "\n") }
 {
   if (!match($0, /:[0-9]+:/)) next
   file = substr($0, 1, RSTART - 1); line = substr($0, RSTART + 1, RLENGTH - 2); code = substr($0, RSTART + RLENGTH)
   sub(/^[ \t]+/, "", code)
-  if (code ~ /^(\/\/|\/\*|\*)/ || ("/" file) ~ /\/\.|~\// || package_copy(file)) next
-  usage = code
-  if (code ~ /^((public|private|internal|protected|static|async|override|virtual|sealed|extern)[ \t]+)+/)
-    usage = match(code, /[={]/) ? substr(code, RSTART + 1) : ""
+  if (code ~ /^(\/\/|\/\*|\*)/ || ("/" file) ~ /\/\.|~\/|\/(Tests|Editor|MeticaSdk|MaxSdk)\// || package_copy(file)) next
+  usage = body_of(code)
   owner = owner_of(file); scope = (owner == "sample") ? "sample" : "live"
-  if (scope == "live" && usage ~ /AssignmentMode\.ClientManaged/) names_client_managed = 1
   kinds = kinds_of(usage); definition = 0
   if (kinds == "") { kinds = kinds_of(code); definition = 1 }
   if (kinds == "") next
   quoted = kinds; gsub(/,/, "\",\"", quoted)
-  hits = hits (hits == "" ? "" : ",\n") "    {\"file\": \"" esc(file) "\", \"line\": " line ", \"owner\": \"" esc(owner) "\", \"definition\": " (definition ? "true" : "false") ", \"kinds\": [\"" quoted "\"], \"code\": \"" esc(clip(code)) "\"}"
+  hits = hits (hits == "" ? "" : ",\n") "    {\"file\": \"" esc(file) "\", \"line\": " line ", \"owner\": \"" esc(owner) "\", \"definition\": " (definition ? "true" : "false") ", \"kinds\": [\"" quoted "\"], \"code\": \"" esc(clip(redact(code))) "\"}"
   if (definition) next
   site = file ":" line
   n = split(kinds, kind, ",")
   for (i = 1; i <= n; i++) seen[scope, kind[i]] = add_site(seen[scope, kind[i]], site)
   if (scope == "sample") next
   if (kinds ~ /ABAssignment\./) ab_used = 1
+  if (kinds ~ /ABAssignment\.SetAssignmentMode(,|$)/) {
+    mode_argument = call_text(file, line, "SetAssignmentMode")
+    if (mode_argument ~ /AssignmentMode\.ClientManaged/) client_managed = 1
+    else if (mode_argument !~ /AssignmentMode\.Automatic/) mode_unknown = add_site(mode_unknown, site)
+  }
   if (kinds ~ /banner_mrec_(show|create)/ && kinds !~ /tag_placement/) {
     if ((" " usage) ~ /[^A-Za-z0-9_](MaxSdk|MeticaSdk\.Ads)\.(Create|Show)(Banner|MRec|Mrec)[ \t]*\(/) sdk_banners = add_site(sdk_banners, site)
     else other_banners = add_site(other_banners, site)
@@ -121,15 +160,16 @@ END {
     if (other_banners != "")
       question("Are these ad banners or MRecs (" other_banners ")? An ad banner or MRec with no TagPlacement and no placement setter fails ab_assignment_placements_tagged.")
   }
-  client_managed = names_client_managed && seen["live", "ABAssignment.SetAssignmentMode"] != ""
+  if (!client_managed && mode_unknown != "")
+    question("Which AssignmentMode does ABAssignment.SetAssignmentMode set at " mode_unknown "? With ClientManaged, ab_assignment_remote_config_reported does not apply; with Automatic, it fails when no ABAssignment.ReportRemoteConfig call exists.")
   if (ab_used && seen["live", "ABAssignment.Initialize"] == "")
     missing("ab_assignment_initialized", "The game calls ABAssignment but never ABAssignment.Initialize", "", "ABAssignment.Initialize", "ABAssignment.Initialize")
-  if (ab_used && !client_managed && seen["live", "ABAssignment.ReportRemoteConfig"] == "")
+  if (ab_used && !client_managed && mode_unknown == "" && seen["live", "ABAssignment.ReportRemoteConfig"] == "")
     missing("ab_assignment_remote_config_reported", "Automatic mode and no ABAssignment.ReportRemoteConfig call, so no device is ever assigned", "", "ABAssignment.ReportRemoteConfig", "ABAssignment.ReportRemoteConfig")
   if (ab_used && seen["live", "ABAssignment.ReportAdsInit"] == "")
     missing("ab_assignment_ads_init_reported", "No ABAssignment.ReportAdsInit call on either route", "", "ABAssignment.ReportAdsInit", "ABAssignment.ReportAdsInit")
   print "{\n  \"schema\": \"ab-assignment-scan\",\n  \"project\": \"" esc(ENVIRON["AB_SCAN_PROJECT"]) "\","
-  print "  \"mode\": \"" (client_managed ? "client-managed" : "automatic") "\","
+  print "  \"mode\": \"" (client_managed ? "client-managed" : mode_unknown != "" ? "unknown" : "automatic") "\","
   print "  \"verdicts\": [\n" verdicts "\n  ],"
   print "  \"for_the_model\": [\n" questions "\n  ],"
   print "  \"hits\": [\n" hits "\n  ]\n}"

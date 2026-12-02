@@ -13,7 +13,7 @@ The rules below follow package version 2.2.1.
 - Present: `Packages/manifest.json` lists `"com.abassignment.unity"`, `Packages/com.abassignment.unity/` exists (embedded copy), the package sources are copied under `Assets/` (an `AB.Assignment.asmdef` or a `namespace AB.Assignment` there), or game code calls `ABAssignment.`. Game code uses `using AB.Assignment;` and the static class `ABAssignment`.
 - Legacy: `"com.metica.assignment"` (below 2.0.0, class `MeticaAssignment`). Tell the user to move to `com.abassignment.unity` first; the shapes below use the 2.x names.
 - Version: `ReportCustomId`, `SetAssignmentMode` and `ReportClientAssignment` exist from 2.2.0. Check for the symbol in the installed package source, not the version string: the `package.json` at tag v2.2.0 still says 2.1.0, and an embedded or copied package has no manifest pin. A project whose source lacks the symbol and needs its own player id or client-managed mode moves to 2.2.0 or later first.
-- Mode: a `ABAssignment.SetAssignmentMode(AssignmentMode.ClientManaged)` call means **client-managed** mode (the game decides the group and reports it). Otherwise the mode is **automatic** (the package decides from the Firebase Remote Config parameter `metica_assignment`).
+- Mode: a `ABAssignment.SetAssignmentMode(AssignmentMode.ClientManaged)` call (the argument, not a comparison elsewhere) means **client-managed** mode (the game decides the group and reports it). Otherwise the mode is **automatic** (the package decides from the Firebase Remote Config parameter `metica_assignment`).
 
 ## Rules
 
@@ -120,7 +120,7 @@ When a studio wrapper package (under `Packages/` or `Library/PackageCache/`) cal
 ```csharp
 MaxSdk.SetUserId(<AdsUserId>);                              // before the wrapper starts MAX
 ABAssignment.ReportAdsInit(AdsInitStage.Started);
-bool initialized = await StudioAds.StartMax();              // the wrapper's method that calls MaxSdk.InitializeSdk()
+bool initialized = await StudioAds.InitMediation();         // the wrapper's method that calls MaxSdk.InitializeSdk()
 ```
 
 When the wrapper starts MAX before any game code runs (from its own `RuntimeInitializeOnLoadMethod`), no game-code line can come first: the wrapper's owner changes the wrapper.
@@ -204,10 +204,10 @@ static void InitAssignment() => ABAssignment.Initialize(new ABAssignmentOptions(
 
 ```csharp
 // FAIL: decided at app start, before Remote Config answers
-[RuntimeInitializeOnLoadMethod] static void Boot() { if (ABAssignment.Current.RunMetica) StartMetica(); else StartMax(); }
+[RuntimeInitializeOnLoadMethod] static void Boot() { if (ABAssignment.Current.RunMetica) StartMeticaAds(); else StartOwnAds(); }
 
 // PASS: decided where ads start, after the Remote Config report
-void OnRemoteConfigReady() { bool runMetica = ABAssignment.Current.RunMetica; if (runMetica) StartMetica(); else StartMax(); }
+void OnRemoteConfigReady() { bool runMetica = ABAssignment.Current.RunMetica; if (runMetica) StartMeticaAds(); else StartOwnAds(); }
 ```
 
 `ab_assignment_remote_config_reported`
@@ -236,11 +236,11 @@ else MaxSdk.InitializeSdk();
 `ab_assignment_user_id_known`
 
 ```csharp
-// FAIL: the MAX route starts with no user id (the wrapper calls MaxSdk.InitializeSdk inside StartMax)
-else { ABAssignment.ReportAdsInit(AdsInitStage.Started); await StudioAds.StartMax(); }
+// FAIL: the MAX route starts with no user id (the wrapper calls MaxSdk.InitializeSdk inside InitMediation)
+else { ABAssignment.ReportAdsInit(AdsInitStage.Started); await StudioAds.InitMediation(); }
 
 // PASS: the same id the Metica route gives MeticaInitConfig, before the wrapper starts MAX
-else { MaxSdk.SetUserId(ABAssignment.UserId); ABAssignment.ReportAdsInit(AdsInitStage.Started); await StudioAds.StartMax(); }
+else { MaxSdk.SetUserId(ABAssignment.UserId); ABAssignment.ReportAdsInit(AdsInitStage.Started); await StudioAds.InitMediation(); }
 ```
 
 `ab_assignment_ads_init_reported`

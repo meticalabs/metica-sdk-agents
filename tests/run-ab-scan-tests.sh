@@ -79,6 +79,27 @@ bash "$SCAN" "$FIX/client-managed" > "$WORK/client-managed.json"
 check "SetAssignmentMode split across two lines is client-managed, with no Remote Config verdict" \
   'has "$WORK/client-managed.json" "\"mode\": \"client-managed\"" && [ "$(verdict_count "$WORK/client-managed.json")" -eq 0 ]'
 
+bash "$SCAN" "$FIX/vendored" > "$WORK/vendored.json"
+check "a wrapper's bundled SDK copy and tests do not hide the banner placement FAIL" \
+  'flat "$WORK/vendored.json" | grep -q "\"rule\": \"ab_assignment_placements_tagged\", \"level\": \"FAIL\", \"reason\": \"[^\"]*\", \"sites\": \"Library/PackageCache/com.studio.ads@1a2b3c/Runtime/StudioAds.cs:6\"" && [ "$(verdict_count "$WORK/vendored.json")" -eq 1 ]'
+check "folders with an SDK asmdef, MeticaSdk / MaxSdk folders and Tests are skipped" \
+  '! has "$WORK/vendored.json" "/Vendor/" && ! has "$WORK/vendored.json" "/Tests/"'
+check "an interface method declaration is a definition, not a setter call" \
+  'has "$WORK/vendored.json" "\"line\": 3, \"owner\": \"game\", \"definition\": true, \"kinds\": [\"banner_mrec_placement_setter\"]"'
+check "SetAssignmentMode(Automatic) next to a ClientManaged comparison stays automatic" \
+  'has "$WORK/vendored.json" "\"mode\": \"automatic\""'
+check "long string literals are redacted from the code field" \
+  'has "$WORK/vendored.json" "\\\"<redacted>\\\"" && ! has "$WORK/vendored.json" "0123456789abcdef0123456789abcdef"'
+
+cp -R "$FIX/vendored" "$WORK/variable-mode"
+sed -i.bak 's/SetAssignmentMode(AssignmentMode.Automatic)/SetAssignmentMode(settings.Mode)/' "$WORK/variable-mode/Assets/Game/Ads.cs"
+rm "$WORK/variable-mode/Assets/Game/Ads.cs.bak"
+sed -i.bak '/ReportRemoteConfig/d' "$WORK/variable-mode/Assets/Game/Ads.cs"
+rm "$WORK/variable-mode/Assets/Game/Ads.cs.bak"
+bash "$SCAN" "$WORK/variable-mode" > "$WORK/variable-mode.json"
+check "a mode the scan cannot read is a question, not a Remote Config verdict" \
+  'has "$WORK/variable-mode.json" "\"mode\": \"unknown\"" && has "$WORK/variable-mode.json" "Which AssignmentMode does ABAssignment.SetAssignmentMode set at Assets/Game/Ads.cs:10?" && ! has "$WORK/variable-mode.json" "ab_assignment_remote_config_reported\", \"level\""'
+
 bash "$SCAN" "$WORK/missing" > /dev/null 2>&1
 check "a missing project exits 2" '[ $? -eq 2 ]'
 

@@ -93,10 +93,10 @@ at its call site in `Assets/`.
 
 **Where a fix goes.** Every fix you propose names a game-code file under `Assets/` (outside
 `Assets/MeticaSdk/` and `Assets/MaxSdk/`). When the faulty call sits in a wrapper or an SDK, the
-fix goes at the game-code line that calls into it. Example: a wrapper's `StartMax()` calls
-`MaxSdk.InitializeSdk()` with no `MaxSdk.SetUserId` before it, and `Assets/Scripts/AdsManager.cs:47`
-calls `StartMax()`. The fix is "`AdsManager.cs:47`: call `MaxSdk.SetUserId(<id>)` on the line before
-`StartMax()`", never an edit inside the wrapper. Only when no game-code line runs before the
+fix goes at the game-code line that calls into it. Example: a wrapper's `<WrapperMethod>()` calls
+`MaxSdk.InitializeSdk()` with no `MaxSdk.SetUserId` before it, and `<game file>:<line>` calls
+`<WrapperMethod>()`. The fix is "`<game file>:<line>`: call `MaxSdk.SetUserId(<id>)` on the line before
+`<WrapperMethod>()`", never an edit inside the wrapper. Only when no game-code line runs before the
 faulty call (the wrapper calls it from its own `RuntimeInitializeOnLoadMethod`) say that the
 wrapper's owner must change it, with the wrapper's `file:line`.
 
@@ -586,8 +586,8 @@ Print one fenced ```` ```json ```` object as your **entire** final message. See
   the closing ```` ``` ````.
 - Do **not** mention the substring ` ```json ` anywhere else in your response.
 - Every `rule` value is a rule id this file defines. Never invent one: a problem no rule here
-  covers gets no row (for example `ABAssignment.SetConsentStatus`, which the `ab-assignment`
-  skill reports itself).
+  covers gets no row and goes into `warnings` as one string with its `file:line` (for example
+  `ABAssignment.SetConsentStatus`, which the `ab-assignment` skill also reports itself).
 
 ## Independence
 
