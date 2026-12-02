@@ -57,7 +57,9 @@ Take each line you add from its "Code shapes" section.
    Each hit has `file`, `line`, `owner`, `definition` and `kinds`. An `owner` of `game` is game code; `wrapper:<package>` is a **studio wrapper**: the studio's own ad package, which is part of the integration. Read a wrapper, never edit it, and find the game-code line that calls into it (grep `Assets/` for the wrapper method's name).
    A hit with `definition: true` is a method declaration, not a call.
    A hit with owner `sample` (under `Assets/Samples/`) counts only when game code calls into it.
-   A package in `Packages/manifest.json` that is neither under `Packages/` nor in `Library/PackageCache/` (a fresh clone) is not on disk, so a studio wrapper in it is invisible to the scan. List those packages, tell the user to open the project in Unity once so they are fetched, and stop; never conclude that a route or call is missing.
+   When `for_the_model` names packages that `Packages/manifest.json` lists with no source on disk (a fresh clone or a code drop; SDK and Unity packages are left out), a studio wrapper in one of them is invisible to the scan.
+   Name those packages to the user, and continue in check-only mode: wire mode waits until the user opens the project in Unity once, so the packages are fetched, and runs the skill again.
+   Never conclude that a route or call is missing only because no hit shows it: a missing route or a scan verdict takes the reference's scan exit when game code on that route calls into one of those packages.
 4. **Both routes are in the code.**
    - **Metica route:** a `metica_init` hit that passes a `MeticaMediationInfo` (an init with a `null` one is analytics-only).
    - **MAX route:** a `max_init` hit.
@@ -222,6 +224,7 @@ Copy this template and fill it in. Keep every heading and the table header as wr
 - Stop any other test that decides Metica on or off.
 - <Only when Step 2 found the game's own GDPR prompt and no `ABAssignment.SetConsentStatus` call: call it from that prompt. No validator rule covers this.>
 - The kill switch is the same parameter with `"enabled": false`.
+- <Only when the scan named packages with no source on disk: open the project in Unity once so `<packages>` are fetched, then run the check again.>
 
 ## Check on a device
 

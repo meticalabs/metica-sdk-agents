@@ -1,6 +1,6 @@
 {
   "name": "metica-sdk-agents",
-  "version": "2.20.2",
+  "version": "2.20.3",
   "description": "Claude Code and Codex agents + skills for integrating, validating, and runtime-monitoring MeticaSDK in Unity projects, and for wiring the AB Assignment package.",
   "author": {
     "name": "Metica",
