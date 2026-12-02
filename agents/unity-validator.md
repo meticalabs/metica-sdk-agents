@@ -28,6 +28,8 @@ message is exactly one fenced ` ```json ` block** (`"schema": "validator"`) and 
 ## Inputs
 
 - `PROJECT` — absolute path to a Unity project root (contains `Assets/`, `ProjectSettings/`).
+- `PLUGIN_DIR` *(optional)* - absolute path to this plugin. When given, use it and skip the resolver loop in Setup.
+- `AB_SCAN` *(optional)* - absolute shell path to the JSON that `scripts/ab-assignment-scan.sh` wrote for this project. The `ab-assignment` skill passes it.
 - `MAX_MODE` *(optional context)* — `replace` (assumed when unstated) | `switchable`. The integrator passes `switchable` when its run generated `MeticaAdService.UseMetica`-gated call sites. Context only: the max-API rules' switchable exemption is verified by reading the gate in the code, never taken from this hint.
 
 Validation is uniform — the checks apply identically whether or not
@@ -38,7 +40,7 @@ exemption below.
 
 You need `PLUGIN_DIR` to run the compile check and to read
 `references/max-metica-api-map.tsv` and `references/metica-sdk-migration.md`. Resolve it
-automatically; do not ask the user.
+automatically; do not ask the user. When the Task prompt gives `PLUGIN_DIR`, set it to that path and skip this loop.
 
 ```bash
 PLUGIN_DIR=""
@@ -61,7 +63,8 @@ You're scanning `.cs` files. A textual match inside a `// comment`, a `/* block 
 surrounding lines and confirm the match is live code**
 before you trust it. This is more reliable than grep-with-stripping because you actually see
 the context. Scope your reading to the integration files (`Assets/Scripts/...`, the adapter
-folder) and the callees reachable from a candidate site — do not read the whole project.
+folder, studio wrappers as defined below) and the callees reachable from a candidate site; do
+not read the whole project.
 
 **Lint only the project's own integration code — but read the SDK to verify behavior.** Don't
 emit findings *about* the vendored SDKs (`Assets/MaxSdk/`, `Assets/MeticaSdk/`), the package
@@ -71,6 +74,31 @@ or tests is **not** the game's integration — counting it would false-FAIL `ini
 credential checks. You **may and should**, however, *read* `Assets/MeticaSdk/Runtime/...` to
 confirm how the SDK actually behaves whenever a verdict depends on it (per "Verify, don't
 speculate" above) — reading to verify is not the same as linting it.
+
+**Exception: a studio wrapper is integration code.** A studio wrapper is a package under
+`Packages/` or `Library/PackageCache/` whose name does not start with `com.unity.`,
+`com.applovin.`, `com.google.`, `com.metica.` or `com.abassignment.unity`. Find wrappers that
+start an SDK with this search:
+
+```bash
+grep -rnE --include='*.cs' 'MeticaSdk\.(Initialize|InitializeAsync)\(|MaxSdk\.(InitializeSdk|SetUserId)\(|MeticaInitConfig\(' \
+    "$PROJECT/Packages" "$PROJECT/Library/PackageCache" 2>/dev/null \
+  | grep -vE '/(Packages|PackageCache)/(com\.unity\.|com\.applovin\.|com\.google\.|com\.metica\.|com\.abassignment\.unity)'
+```
+
+Each live hit makes its package a wrapper. Read a wrapper like game code: its init calls count
+for `init_count` and every other rule, and you cite its lines as evidence. When a wrapper method
+passes a parameter into an SDK call (a user id, a placement), judge the argument the game passes
+at its call site in `Assets/`.
+
+**Where a fix goes.** Every fix you propose names a game-code file under `Assets/` (outside
+`Assets/MeticaSdk/` and `Assets/MaxSdk/`). When the faulty call sits in a wrapper or an SDK, the
+fix goes at the game-code line that calls into it. Example: a wrapper's `<WrapperMethod>()` calls
+`MaxSdk.InitializeSdk()` with no `MaxSdk.SetUserId` before it, and `<game file>:<line>` calls
+`<WrapperMethod>()`. The fix is "`<game file>:<line>`: call `MaxSdk.SetUserId(<id>)` on the line before
+`<WrapperMethod>()`", never an edit inside the wrapper. Only when no game-code line runs before the
+faulty call (the wrapper calls it from its own `RuntimeInitializeOnLoadMethod`) say that the
+wrapper's owner must change it, with the wrapper's `file:line`.
 
 ## The rules
 
@@ -464,19 +492,38 @@ or **signature-changed** at or below that version:
   there are no matches.
 
 **AB Assignment rules** - apply only when the AB Assignment package is present (`references/ab-assignment.md`, "Detecting the package").
-Read that file first: it holds each rule's reason and the accepted code shapes.
+Read that file first: it holds each rule's reason, the accepted code shapes, the scan verdicts and an example per rule.
 When the package is absent, emit none of these rows.
+
+Start from the scan.
+When the Task prompt gives `AB_SCAN`, print the JSON with `cat "<AB_SCAN path>"` in bash; when it gives none, run `bash "$PLUGIN_DIR/scripts/ab-assignment-scan.sh" "$PROJECT"` and read its output.
+Its `hits` are the call sites every rule below works from, game code and studio wrappers included: read each cited line and its method instead of searching for those call sites again.
+A hit with `definition: true` is a method declaration, not a call, and a hit with owner `sample` counts only when game code calls into it.
+To find what calls a method, run a grep on `$PROJECT/Assets` for the method's name.
+The scan does not list Remote Config code: for `ab_assignment_remote_config_reported`, run `grep -rnE --include='*.cs' 'FetchAsync|ActivateAsync|SetDefaultsAsync|FetchAndActivate' "$PROJECT/Assets"` and read the hits.
+Its `verdicts` are final ("Scan verdicts" in the reference): emit each one as a FAIL row on its rule, with the scan's sites as evidence and the fix at the game-code call.
+Never emit a scan verdict as PASS.
+Its one way out is the reference's scan exit: the row is then ADVISORY, and its `unresolved` names the `file:line` the scan exit asks for.
+Answer each `for_the_model` question from the code, a call-order question with the reference's decision rule, and judge the rest of each rule from the code.
 When the package is installed but the game code never references `ABAssignment`, emit a single `ab_assignment_initialized` ADVISORY row: the package is not wired yet, and the `ab-assignment` skill wires it.
 When only the legacy package id is present, emit a single `ab_assignment_initialized` ADVISORY row that names the upgrade.
-In client-managed mode, `ab_assignment_remote_config_reported` is a single N/A PASS row, and "the decision" below is the game's own split as reported with `ReportClientAssignment`.
+When the scan's `mode` is `unknown`, read the `SetAssignmentMode` argument and the code that sets it, and use that mode. In client-managed mode, `ab_assignment_remote_config_reported` is a single N/A PASS row, and "the decision" below is the game's own split as reported with `ReportClientAssignment`.
 
 - `ab_assignment_initialized` - `ABAssignment.Initialize(` is called once at app start (a `RuntimeInitializeOnLoadMethod`, or the first bootstrap) with the same app id and API key as `MeticaInitConfig`. **FAIL** when the package's API is used but `Initialize` is never called (events stay queued on the device), or when its app id differs from the one given to MeticaSDK.
 - `ab_assignment_decision_timing` - **behavioral, FAIL-capable**. The first read of `ABAssignment.Current`, the first `TagPlacement` and the first `ReportAdsInit` are reachable only from the game's ads start, after the Remote Config result was reported. **PASS** when the first read is rooted in the game's ads start (a user action, a later scene) or is reached only after the consent flow completes, even when that chain starts in a `RuntimeInitializeOnLoadMethod` and the consent step completes without a user action on later launches (rule 3 of the reference): the package then leaves at most that one session unassigned if Firebase answers late, which is its designed behaviour, so no explicit wait on the report is required. **FAIL** when one of them runs synchronously in startup code (`Awake` / `Start` of the first scene, a `RuntimeInitializeOnLoadMethod`, a static initializer) with no asynchronous step before it; **ADVISORY** when only another asynchronous step (a frame wait, an awaited Firebase init) separates it from startup, or when the entry point cannot be traced.
 - `ab_assignment_remote_config_reported` - **behavioral, FAIL-capable** (automatic mode). `ReportRemoteConfig` is reached on the three Remote Config outcomes - fetch failed (the fetch task faulted, was cancelled, or `LastFetchStatus` is not `Success`), activation failed (the activate task faulted or was cancelled) and success - the value is passed only when its source is the server, and no in-app default sets `metica_assignment`. Paths before the fetch starts (for example a failed Firebase dependency check) are outside this rule: the package records a timeout for them itself. **FAIL** when no `ReportRemoteConfig` call exists (no device is ever assigned), when a success path passes a value that is not from the server, or when `SetDefaultsAsync` data includes `metica_assignment`; **ADVISORY** when the fetch-failed or activation-failed outcome is unreported.
 - `ab_assignment_single_route` - **behavioral, FAIL-capable**. The MeticaSDK ads init (`MeticaSdk.Initialize` / `InitializeAsync`, the init that takes a `MeticaMediationInfo`) and the game's own MAX init sit on opposite branches of the decision (`RunMetica`, or a `MeticaAdService.UseMetica` switch assigned from it), in one build. An analytics-only init (`MeticaSdk.InitializeAnalytics`, or `MeticaSdk.Initialize` with a `null` `MeticaMediationInfo`) for every player before the decision is fine: it does not start MAX. **FAIL** when the MeticaSDK ads init is reachable without the decision, when `MaxSdk.InitializeSdk` is reachable on the Metica route, when the route is picked by a compile-time `#if`, or when the switch is never assigned from the decision.
-- `ab_assignment_user_id_known` - **behavioral, FAIL-capable**. Every user id reaching `MeticaInitConfig` or `MaxSdk.SetUserId` is one the package knows ("The user id rule"). **FAIL** a `null` / empty `MeticaInitConfig` user id whose `MeticaInitResponse.UserId` is not reported back; a MAX route where no `MaxSdk.SetUserId` runs before `MaxSdk.InitializeSdk` (the reference requires the id before init, so a call only in `OnSdkInitializedEvent` does not count); a `MaxSdk.SetUserId` reachable on the Metica route whose value differs from the `MeticaInitConfig` id (run after MeticaSDK starts MAX, it replaces the id MeticaSDK set); two `MeticaInitConfig` sites (for example an analytics-only init and the ads init) with different ids, since the first init's id wins; an id that is neither `ABAssignment.UserId` nor reported with `ReportCustomId` / `ReportClientAssignment`; and, in automatic mode only, different ids on the two routes (client-managed mode reports each route's id itself). **ADVISORY** when the id expression cannot be traced to its source, or when the game's own id can be empty at the first MeticaSDK init or can change ("The user id rule"). Under this rule a `null` user id is not a valid setting, even though `user_id_not_test_value` passes it.
+- `ab_assignment_user_id_known` - **behavioral, FAIL-capable**. Every user id reaching `MeticaInitConfig` or `MaxSdk.SetUserId` is one the package knows ("The user id rule"). List every `MeticaInitConfig(`, `MaxSdk.SetUserId(` and `MaxSdk.InitializeSdk(` in game code and studio wrappers, then run each check below and emit one FAIL row per check that fails:
+  1. **MAX route id before init.** On the MAX route, a `MaxSdk.SetUserId` runs before `MaxSdk.InitializeSdk()` on every path. A call only in `OnSdkInitializedEvent`, after the init, or on the Metica route does not count. Fix: `MaxSdk.SetUserId(<id the Metica route gives MeticaInitConfig>)` in game code, on the line before the call that starts MAX (the call into the wrapper when a wrapper starts it). The Metica route needs no `MaxSdk.SetUserId`: MeticaSDK sets the MAX user id itself.
+  2. **No null id on the Metica route.** A `null` / empty `MeticaInitConfig` user id FAILs unless `MeticaInitResponse.UserId` is reported back. A `null` id is not a valid setting under this rule, even though `user_id_not_test_value` passes it.
+  3. **No other MAX id on the Metica route.** A `MaxSdk.SetUserId` reachable on the Metica route with a value that differs from the `MeticaInitConfig` id FAILs: run after MeticaSDK starts MAX, it replaces the id MeticaSDK set.
+  4. **One MeticaSDK id.** Two `MeticaInitConfig` sites (for example an analytics-only init and the ads init) with different ids FAIL, since the first init's id wins.
+  5. **Known to the package.** An id that is neither `ABAssignment.UserId` (or an `AssignmentResult.UserId`) nor reported with `ReportCustomId` / `ReportClientAssignment` FAILs.
+  6. **Same id on both routes** (automatic mode only). Different ids on the two routes FAIL. Client-managed mode reports each route's id itself.
+
+  **ADVISORY** when the id expression cannot be traced to its source, or when the game's own id can be empty at the first MeticaSDK init or can change ("The user id rule"). Every FAIL's `detail` names the game-code `file:line` of its fix ("Where a fix goes").
 - `ab_assignment_ads_init_reported` - **behavioral, FAIL-capable**. Each route calls `ReportAdsInit(AdsInitStage.Started)` before it starts its ad SDK and exactly one outcome after; the Metica route's `Succeeded` carries the SmartFloors group and forced-holdout flag. `SkippedLowMemory` with no `Started` is a valid outcome for a route that skips its ad SDK on a low-memory device. **FAIL** when a route starts its ad SDK with no `Started` report, or with no outcome on a reachable path; **ADVISORY** when the outcome is reported from a callback that can run off the main thread.
-- `ab_assignment_placements_tagged` - **behavioral, FAIL-capable**. Every placement string passed to a `Show*` call or to a banner / MRec placement setter, on both routes, comes from `ABAssignment.TagPlacement`. **FAIL** an untagged placement on either route, including a show call with no placement argument and a banner / MRec created with no placement setter (that route's revenue cannot be split by group, and the tag is the only split that works without a user id; the fix is `ABAssignment.TagPlacement(null)` as the argument, or a setter after the create that passes it); **ADVISORY** when a placement variable cannot be traced.
+- `ab_assignment_placements_tagged` - **behavioral, FAIL-capable**. Every placement string passed to a `Show*` call or to a banner / MRec placement setter, on both routes, comes from `ABAssignment.TagPlacement`. **FAIL** an untagged placement on either route, including a show call with no placement argument, a banner / MRec created with no placement setter, a placement setter that runs before its create, a re-create (after a destroy) with no setter after it, a tagged string read back from PlayerPrefs or a save file, and a raw placement name that starts with `metica|`, `baseline|` or `unassigned|` (that route's revenue cannot be split by group, and the tag is the only split that works without a user id; the fix is `ABAssignment.TagPlacement(null)` as the argument, or a setter after the create that passes it); **ADVISORY** when a placement variable cannot be traced.
 
 Cite the decision read, both init sites and each id expression as evidence. Emit one PASS row per rule that holds.
 
@@ -538,6 +585,9 @@ Print one fenced ```` ```json ```` object as your **entire** final message. See
 - Your final message is **exactly one** fenced ` ```json ` block. Output **nothing** after
   the closing ```` ``` ````.
 - Do **not** mention the substring ` ```json ` anywhere else in your response.
+- Every `rule` value is a rule id this file defines. Never invent one: a problem no rule here
+  covers gets no row and goes into `warnings` as one string with its `file:line` (for example
+  `ABAssignment.SetConsentStatus`, which the `ab-assignment` skill also reports itself).
 
 ## Independence
 

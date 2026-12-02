@@ -13,7 +13,7 @@ The rules below follow package version 2.2.1.
 - Present: `Packages/manifest.json` lists `"com.abassignment.unity"`, `Packages/com.abassignment.unity/` exists (embedded copy), the package sources are copied under `Assets/` (an `AB.Assignment.asmdef` or a `namespace AB.Assignment` there), or game code calls `ABAssignment.`. Game code uses `using AB.Assignment;` and the static class `ABAssignment`.
 - Legacy: `"com.metica.assignment"` (below 2.0.0, class `MeticaAssignment`). Tell the user to move to `com.abassignment.unity` first; the shapes below use the 2.x names.
 - Version: `ReportCustomId`, `SetAssignmentMode` and `ReportClientAssignment` exist from 2.2.0. Check for the symbol in the installed package source, not the version string: the `package.json` at tag v2.2.0 still says 2.1.0, and an embedded or copied package has no manifest pin. A project whose source lacks the symbol and needs its own player id or client-managed mode moves to 2.2.0 or later first.
-- Mode: a `ABAssignment.SetAssignmentMode(AssignmentMode.ClientManaged)` call means **client-managed** mode (the game decides the group and reports it). Otherwise the mode is **automatic** (the package decides from the Firebase Remote Config parameter `metica_assignment`).
+- Mode: a `ABAssignment.SetAssignmentMode(AssignmentMode.ClientManaged)` call (the argument, not a comparison elsewhere) means **client-managed** mode; when the argument is a variable or a conditional, the code that sets it decides (the game decides the group and reports it). Otherwise the mode is **automatic** (the package decides from the Firebase Remote Config parameter `metica_assignment`).
 
 ## Rules
 
@@ -26,7 +26,7 @@ The rules below follow package version 2.2.1.
 | 5 | `RunMetica == true` starts the MeticaSDK ads init only (it sets the MAX user id and starts MAX itself). `RunMetica == false` starts the game's own MAX code only. Unassigned players and a kill switch set to off also run the game's own MAX code. An analytics-only MeticaSDK init (`MeticaSdk.InitializeAnalytics`, or `MeticaSdk.Initialize` with a `null` `MeticaMediationInfo`) may run for every player before the decision: it does not start MAX. | Starting both double-initializes MAX. And when MAX is already initialised, MeticaSDK returns before it sets the MAX user id (`ApplovinInitializer`, native SDK 2.6.0, Android and iOS). |
 | 6 | Every user id given to MeticaSDK or MAX is known to the package (see "The user id rule"). | Ad revenue is matched to a player's group through this id. |
 | 7 | Each route reports `ReportAdsInit(AdsInitStage.Started)` just before it starts its ad SDK, then exactly one of `Succeeded` or `Failed`. A route that skips its ad SDK on a low-memory device reports `SkippedLowMemory` instead; one later `Started` plus one outcome may still follow. The Metica route passes MeticaSDK's own group and forced-holdout flag with `Succeeded`. | It tells Metica whether ads started on each route, and how long that took. |
-| 8 | Every placement string that reaches an ad SDK goes through `ABAssignment.TagPlacement`, on both routes: interstitial and rewarded shows, and the banner / MRec placement right after the ad view is created (on the Metica route again after every re-create). A show call with no placement argument, and a banner / MRec the game creates with no placement setter, get `ABAssignment.TagPlacement(null)` (tagged `<group>\|none`). | The tag (`metica\|`, `baseline\|`, `unassigned\|`) lets every revenue report be split by group. It is the only split that works without a user id. |
+| 8 | Every placement string that reaches an ad SDK goes through `ABAssignment.TagPlacement`, on both routes: interstitial and rewarded shows, and the banner / MRec placement right after the ad view is created, again after every re-create (a destroy drops it on both routes). A placement setter called before its create is dropped on both routes. A show call with no placement argument, and a banner / MRec the game creates with no placement setter, get `ABAssignment.TagPlacement(null)` (tagged `<group>\|none`). Tag at the call, and never keep a tagged string in PlayerPrefs or a save file: `TagPlacement` returns a tagged string unchanged, so it keeps an old group. A raw placement name never starts with `metica\|`, `baseline\|` or `unassigned\|`, and is best kept free of `\|`. | The tag (`metica\|`, `baseline\|`, `unassigned\|`) lets every revenue report be split by group. It is the only split that works without a user id. It comes back in the revenue callbacks as `adInfo.Placement` on the MAX route and `MeticaAd.placementTag` on the Metica route. |
 | 9 | `Initialize`, `ReportRemoteConfig`, `ReportAdsInit`, `SetConsentStatus`, `ReportCustomId`, `SetAssignmentMode`, `ReportClientAssignment` and the first read of `Current` run on the Unity main thread. | Off the main thread the call is logged as an error and ignored. A MAX init callback can arrive off the main thread, so its result is reported after marshalling back. Reporting after an `await` that started on the main thread, on a task the callback completes, is one accepted way. |
 | 10 | A game with its own GDPR prompt calls `ABAssignment.SetConsentStatus` with the player's answer. | The answer is sent with every event. It is not the TCF / UMP ad consent. |
 
@@ -59,7 +59,7 @@ Observed on a device (MeticaSDK 2.45.6, AppLovin MAX Android SDK 13.6.4):
 
 `<AdsUserId>` is the id both SDKs get: the game's own id expression when it is a stable id ("The user id rule"), otherwise `ABAssignment.UserId`.
 `<GameId>` is the game's own id expression, stable or not.
-All shapes need `using AB.Assignment;`.
+All shapes need `using AB.Assignment;`. `MaxSdk` and `MaxSdkCallbacks` sit in the global namespace and need no `using`.
 
 App start, before the first scene:
 
@@ -115,14 +115,24 @@ if (configuration.IsSuccessfullyInitialized) ABAssignment.ReportAdsInit(AdsInitS
 else ABAssignment.ReportAdsInit(AdsInitStage.Failed, "MAX failed to initialize");
 ```
 
+When a studio wrapper package (under `Packages/` or `Library/PackageCache/`) calls `MaxSdk.InitializeSdk()`, the same lines go in game code around the call into the wrapper, and the wrapper stays unchanged:
+
+```csharp
+MaxSdk.SetUserId(<AdsUserId>);                              // before the wrapper starts MAX
+ABAssignment.ReportAdsInit(AdsInitStage.Started);
+bool initialized = await StudioAds.InitMediation();         // the wrapper's method that calls MaxSdk.InitializeSdk()
+```
+
+When the wrapper starts MAX before any game code runs (from its own `RuntimeInitializeOnLoadMethod`), no game-code line can come first: the wrapper's owner changes the wrapper.
+
 Placements, on both routes:
 
 ```csharp
 string tagged = ABAssignment.TagPlacement(placement);
 MeticaSdk.Ads.ShowInterstitial(adUnitId, tagged);           // Metica route (rewarded: ShowRewarded)
 MaxSdk.ShowInterstitial(adUnitId, tagged);                  // MAX route (rewarded: ShowRewardedAd)
-MeticaSdk.Ads.SetBannerPlacement(adUnitId, ABAssignment.TagPlacement("banner"));   // after CreateBanner
-MaxSdk.SetBannerPlacement(adUnitId, ABAssignment.TagPlacement("banner"));          // after CreateBanner
+MeticaSdk.Ads.SetBannerPlacement(adUnitId, ABAssignment.TagPlacement("banner"));   // right after every CreateBanner
+MaxSdk.SetBannerPlacement(adUnitId, ABAssignment.TagPlacement("banner"));          // right after every CreateBanner
 // MRec: MeticaSdk.Ads.SetMrecPlacement after CreateMrec, MaxSdk.SetMRecPlacement after CreateMRec.
 // The game passed no placement, or set none on a banner / MRec:
 MeticaSdk.Ads.ShowInterstitial(adUnitId, ABAssignment.TagPlacement(null));
@@ -134,6 +144,126 @@ The game's own id, when it has one (main thread; the label is optional):
 ```csharp
 ABAssignment.ReportCustomId(<GameId>, "player_id");   // stable id: on every launch, next to the ads-start read
                                                       // id that appears later: where <GameId> first exists
+```
+
+## Scan verdicts
+
+`scripts/ab-assignment-scan.sh <project>` lists every MeticaSDK init, `MeticaInitConfig`, `MaxSdk.InitializeSdk`, `MaxSdk.SetUserId`, `ABAssignment.*` call, `TagPlacement`, and banner / MRec create, show and placement setter in game code and studio wrappers, as JSON with `file:line`.
+It reads `.cs` source one line at a time.
+It sees no compiled plugin and no call split across two lines.
+A hit with `definition: true` is a method declaration, not a call.
+A hit with owner `sample` (code under `Assets/Samples/`) never decides a verdict: when a call exists only there, the scan asks in `for_the_model` whether game code calls into it.
+
+Its `verdicts` are final, because a text search proves them.
+Neither the skill nor the validator turns one into PASS.
+A verdict has one exit, the **scan exit**, and it leads to ADVISORY only.
+Take the scan exit only after you read a `file:line` that shows one of these two things:
+
+- **The flagged site is not live code:** it is test or editor code, a string, or inside a block comment.
+- **The call the verdict reports as missing is out of the scan's sight:** it is in source the scan did not match (cite the call), or game code on that route calls into a compiled plugin or a package with no source in the project (cite that game-code call).
+
+The row is then ADVISORY, and its `unresolved` names the cited `file:line` and what it shows.
+With no such `file:line`, the verdict stays FAIL.
+
+| Scan fact | Rule | Verdict |
+|---|---|---|
+| A `MaxSdk.InitializeSdk` call and no `MaxSdk.SetUserId` call anywhere | `ab_assignment_user_id_known` | FAIL. Fix: `MaxSdk.SetUserId(<id the Metica route gets>)` in game code, before the call that starts MAX. |
+| A `MaxSdk` or `MeticaSdk.Ads` banner / MRec create or show, in game code or a studio wrapper, and no banner / MRec placement setter call anywhere | `ab_assignment_placements_tagged` | FAIL. Fix in game code: a placement setter after the create, with `ABAssignment.TagPlacement(...)` as the placement. When a studio wrapper creates the banner, pass the tagged placement to the wrapper call that takes one; when it takes none, say that the wrapper's owner adds the setter. |
+| `ABAssignment` is used and `ABAssignment.Initialize` is never called | `ab_assignment_initialized` | FAIL |
+| Automatic mode and no `ABAssignment.ReportRemoteConfig` call | `ab_assignment_remote_config_reported` | FAIL |
+| No `ABAssignment.ReportAdsInit` call | `ab_assignment_ads_init_reported` | FAIL |
+
+Any other banner-like call (a name such as `ShowBanner` or `Banner.Show` outside the `MaxSdk` / `MeticaSdk.Ads` API) is a question in `for_the_model`: the name alone does not prove an ad.
+
+The scan's `for_the_model` list holds what text cannot decide.
+Answer each question from the code, then judge its rule from the answer.
+For call order across files, events and callbacks, use this decision rule:
+
+- **PASS** when you can cite each step of a chain (≥2 evidence entries) that runs the call first on every path: earlier in the same method, an earlier step of an ordered boot sequence (an enum or list that fixes the order), or an `await` that completes before the other call starts.
+- **FAIL** when the code shows the opposite order: the call sits in a completion callback of the other (`OnSdkInitializedEvent`, after the `await` that started it), or only on the other route.
+- **FAIL** as well when all the code is in the project and no cited step fixes the order (for example the two calls in the `Start()` of two unrelated components).
+- **ADVISORY** with `unresolved` only when a step of the chain is in code that is not in the project (a compiled plugin, a package whose source is absent).
+
+## Examples
+
+Each pair shows a FAIL and the fix.
+`StudioAds` stands for a studio wrapper under `Packages/` or `Library/PackageCache/` that starts MAX; the fix stays in game code.
+
+`ab_assignment_initialized`
+
+```csharp
+// FAIL: the package is used but never initialised, so events stay on the device
+var placement = ABAssignment.TagPlacement("level_end");
+
+// PASS
+[RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
+static void InitAssignment() => ABAssignment.Initialize(new ABAssignmentOptions("<METICA_APP_ID>", "<METICA_API_KEY>"));
+```
+
+`ab_assignment_decision_timing`
+
+```csharp
+// FAIL: decided at app start, before Remote Config answers
+[RuntimeInitializeOnLoadMethod] static void Boot() { if (ABAssignment.Current.RunMetica) StartMeticaAds(); else StartOwnAds(); }
+
+// PASS: decided where ads start, after the Remote Config report
+void OnRemoteConfigReady() { bool runMetica = ABAssignment.Current.RunMetica; if (runMetica) StartMeticaAds(); else StartOwnAds(); }
+```
+
+`ab_assignment_remote_config_reported`
+
+```csharp
+// FAIL: the outcome never reaches the package
+await FirebaseRemoteConfig.DefaultInstance.FetchAndActivateAsync();
+
+// PASS: the three outcomes, server value only (shapes under "Code shapes")
+ABAssignment.ReportRemoteConfig(RemoteConfigStatus.Success,
+    value.Source == ValueSource.RemoteValue ? value.StringValue : null, null);
+```
+
+`ab_assignment_single_route`
+
+```csharp
+// FAIL: MAX starts on the Metica route too
+if (ABAssignment.Current.RunMetica) await MeticaSdk.InitializeAsync(config, mediation);
+MaxSdk.InitializeSdk();
+
+// PASS
+if (ABAssignment.Current.RunMetica) await MeticaSdk.InitializeAsync(config, mediation);
+else MaxSdk.InitializeSdk();
+```
+
+`ab_assignment_user_id_known`
+
+```csharp
+// FAIL: the MAX route starts with no user id (the wrapper calls MaxSdk.InitializeSdk inside InitMediation)
+else { ABAssignment.ReportAdsInit(AdsInitStage.Started); await StudioAds.InitMediation(); }
+
+// PASS: the same id the Metica route gives MeticaInitConfig, before the wrapper starts MAX
+else { MaxSdk.SetUserId(ABAssignment.UserId); ABAssignment.ReportAdsInit(AdsInitStage.Started); await StudioAds.InitMediation(); }
+```
+
+`ab_assignment_ads_init_reported`
+
+```csharp
+// FAIL: no Started before the MAX init, no outcome after
+MaxSdk.InitializeSdk();
+
+// PASS
+ABAssignment.ReportAdsInit(AdsInitStage.Started);
+MaxSdk.InitializeSdk();   // the outcome is reported from OnSdkInitializedEvent, back on the main thread
+```
+
+`ab_assignment_placements_tagged`
+
+```csharp
+// FAIL: no placement on the banner, and none on the interstitial
+StudioAds.Banner.Show();
+MaxSdk.ShowInterstitial(interstitialAdUnitId);
+
+// PASS
+StudioAds.Banner.Show(ABAssignment.TagPlacement(null));   // or the wrapper's banner placement setter
+MaxSdk.ShowInterstitial(interstitialAdUnitId, ABAssignment.TagPlacement("level_end"));
 ```
 
 ## What stays with the user
