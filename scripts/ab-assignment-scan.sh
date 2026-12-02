@@ -75,23 +75,24 @@ function kinds_of(s,   list, name) {
   return substr(list, 2)
 }
 function declares(code,   first) {
-  if (!match(code, /^[A-Za-z_][][A-Za-z0-9_.<>,?]*[ \t]+[A-Za-z_][A-Za-z0-9_]*[ \t]*\(/)) return 0
+  if (!match(code, /^[A-Za-z_][A-Za-z0-9_.<>?]*[ \t]+[A-Za-z_][A-Za-z0-9_.]*[ \t]*\(/)) return 0
   first = code; sub(/[ \t].*/, "", first)
-  return first !~ /^(return|await|new|yield|throw|else|case|in|is|as|not|and|or|do|goto)$/
+  return first !~ /^(return|await|new|yield|throw|else|case|in|is|as|not|and|or|do|goto|select|where|when|ref|out|from|let|orderby|on|by|into|group)$/
 }
-function body_of(code,   rest) {
+function body_of(code,   rest, modifiers) {
   while (1) {
     rest = code; sub(/^[ \t{]+/, "", rest)
-    sub(/^((public|private|internal|protected|static|async|override|virtual|sealed|extern|abstract|partial|unsafe)[ \t]+)+/, "", rest)
-    if (rest !~ /^(interface|class|struct|record|enum)[ \t]/ && !declares(rest)) return code
+    while (substr(rest, 1, 1) == "[" && index(rest, "]")) { rest = substr(rest, index(rest, "]") + 1); sub(/^[ \t]+/, "", rest) }
+    modifiers = sub(/^((public|private|internal|protected|static|async|override|virtual|sealed|extern|abstract|partial|unsafe)[ \t]+)+/, "", rest)
+    if (!modifiers && rest !~ /^(interface|class|struct|record|enum|delegate)[ \t]/ && !declares(rest)) return code
     code = match(rest, /[={]/) ? substr(rest, RSTART + 1) : ""
   }
 }
 function redact(s,   out, literal) {
   out = ""
-  while (match(s, /"[A-Za-z0-9_-]+"/)) {
+  while (match(s, /"[A-Za-z0-9_.+\/=:-]+"/)) {
     literal = substr(s, RSTART, RLENGTH)
-    out = out substr(s, 1, RSTART - 1) (RLENGTH >= 22 ? "\"<redacted>\"" : literal)
+    out = out substr(s, 1, RSTART - 1) ((RLENGTH >= 22 && literal ~ /[0-9]/) ? "\"<redacted>\"" : literal)
     s = substr(s, RSTART + RLENGTH)
   }
   return out s
@@ -101,6 +102,7 @@ function call_text(file, line, name,   text, current, n, start) {
   while ((getline current < file) > 0) {
     n++
     if (n < line) continue
+    sub(/\/\/.*/, "", current)
     text = text " " current
     start = index(text, name)
     if (start && index(substr(text, start), ")")) break
@@ -116,7 +118,7 @@ BEGIN { copies = split(ENVIRON["AB_SCAN_PACKAGE_COPY"], copy, "\n") }
   if (!match($0, /:[0-9]+:/)) next
   file = substr($0, 1, RSTART - 1); line = substr($0, RSTART + 1, RLENGTH - 2); code = substr($0, RSTART + RLENGTH)
   sub(/^[ \t]+/, "", code)
-  if (code ~ /^(\/\/|\/\*|\*)/ || ("/" file) ~ /\/\.|~\/|\/(Tests|Editor|MeticaSdk|MaxSdk)\// || package_copy(file)) next
+  if (code ~ /^(\/\/|\/\*|\*)/ || ("/" file) ~ /\/\.|~\/|\/Editor\// || file ~ /^(Packages|Library\/PackageCache)\/.*\/(Tests|MeticaSdk|MaxSdk)\// || package_copy(file)) next
   usage = body_of(code)
   owner = owner_of(file); scope = (owner == "sample") ? "sample" : "live"
   kinds = kinds_of(usage); definition = 0
@@ -131,9 +133,12 @@ BEGIN { copies = split(ENVIRON["AB_SCAN_PACKAGE_COPY"], copy, "\n") }
   if (scope == "sample") next
   if (kinds ~ /ABAssignment\./) ab_used = 1
   if (kinds ~ /ABAssignment\.SetAssignmentMode(,|$)/) {
-    mode_argument = call_text(file, line, "SetAssignmentMode")
-    if (mode_argument ~ /AssignmentMode\.ClientManaged/) client_managed = 1
-    else if (mode_argument !~ /AssignmentMode\.Automatic/) mode_unknown = add_site(mode_unknown, site)
+    mode_argument = call_text(file, line, "ABAssignment.SetAssignmentMode")
+    names_client = mode_argument ~ /AssignmentMode\.ClientManaged/
+    names_automatic = mode_argument ~ /AssignmentMode\.Automatic/
+    if (names_client && !names_automatic && mode_argument !~ /\?/) mode_client = add_site(mode_client, site)
+    else if (names_automatic && !names_client && mode_argument !~ /\?/) mode_automatic = add_site(mode_automatic, site)
+    else mode_unknown = add_site(mode_unknown, site)
   }
   if (kinds ~ /banner_mrec_(show|create)/ && kinds !~ /tag_placement/) {
     if ((" " usage) ~ /[^A-Za-z0-9_](MaxSdk|MeticaSdk\.Ads)\.(Create|Show)(Banner|MRec|Mrec)[ \t]*\(/) sdk_banners = add_site(sdk_banners, site)
@@ -160,7 +165,9 @@ END {
     if (other_banners != "")
       question("Are these ad banners or MRecs (" other_banners ")? An ad banner or MRec with no TagPlacement and no placement setter fails ab_assignment_placements_tagged.")
   }
-  if (!client_managed && mode_unknown != "")
+  if (mode_client != "" && mode_automatic != "") mode_unknown = add_site(mode_unknown, mode_client ", " mode_automatic)
+  client_managed = (mode_client != "" && mode_unknown == "")
+  if (mode_unknown != "")
     question("Which AssignmentMode does ABAssignment.SetAssignmentMode set at " mode_unknown "? With ClientManaged, ab_assignment_remote_config_reported does not apply; with Automatic, it fails when no ABAssignment.ReportRemoteConfig call exists.")
   if (ab_used && seen["live", "ABAssignment.Initialize"] == "")
     missing("ab_assignment_initialized", "The game calls ABAssignment but never ABAssignment.Initialize", "", "ABAssignment.Initialize", "ABAssignment.Initialize")
@@ -169,7 +176,7 @@ END {
   if (ab_used && seen["live", "ABAssignment.ReportAdsInit"] == "")
     missing("ab_assignment_ads_init_reported", "No ABAssignment.ReportAdsInit call on either route", "", "ABAssignment.ReportAdsInit", "ABAssignment.ReportAdsInit")
   print "{\n  \"schema\": \"ab-assignment-scan\",\n  \"project\": \"" esc(ENVIRON["AB_SCAN_PROJECT"]) "\","
-  print "  \"mode\": \"" (client_managed ? "client-managed" : mode_unknown != "" ? "unknown" : "automatic") "\","
+  print "  \"mode\": \"" (client_managed ? "client-managed" : (mode_unknown != "" ? "unknown" : "automatic")) "\","
   print "  \"verdicts\": [\n" verdicts "\n  ],"
   print "  \"for_the_model\": [\n" questions "\n  ],"
   print "  \"hits\": [\n" hits "\n  ]\n}"

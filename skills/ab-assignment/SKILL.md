@@ -57,13 +57,13 @@ Take each line you add from its "Code shapes" section.
    Each hit has `file`, `line`, `owner`, `definition` and `kinds`. An `owner` of `game` is game code; `wrapper:<package>` is a **studio wrapper**: the studio's own ad package, which is part of the integration. Read a wrapper, never edit it, and find the game-code line that calls into it (grep `Assets/` for the wrapper method's name).
    A hit with `definition: true` is a method declaration, not a call.
    A hit with owner `sample` (under `Assets/Samples/`) counts only when game code calls into it.
+   A package in `Packages/manifest.json` that is neither under `Packages/` nor in `Library/PackageCache/` (a fresh clone) is not on disk, so a studio wrapper in it is invisible to the scan. List those packages, tell the user to open the project in Unity once so they are fetched, and stop; never conclude that a route or call is missing.
 4. **Both routes are in the code.**
    - **Metica route:** a `metica_init` hit that passes a `MeticaMediationInfo` (an init with a `null` one is analytics-only).
    - **MAX route:** a `max_init` hit.
 
    When both routes have a hit, continue, and say where each init is (game code, or wrapper `<package name>` reached from `<game file:line>`).
    When a route has no hit:
-   - `Library/PackageCache` missing (a fresh clone): packages in `Packages/manifest.json` that are not under `Packages/` are not on disk, so a studio wrapper and its init are invisible. List those packages, tell the user to open the project in Unity once so they are fetched, and stop; never conclude that a route is missing.
    - Check-only mode: record it as a finding and continue. The validator reports it.
    - Wire mode, no Metica route: stop and tell the user to run the `unity-integrator` agent first. With the package installed, the integrator keeps the game's MAX path.
    - Wire mode, no MAX route: stop, because the Baseline group has nothing to run. The user restores it (the `pre-metica-integration` git tag holds the original) or re-runs the integrator with `MAX_MODE=switchable`.
@@ -145,7 +145,7 @@ Every edit goes in game code under `Assets/`. When a studio wrapper starts an SD
    - With a branch the studio wrote: read `ABAssignment.Current.RunMetica` once into a local at the ads start and branch on that.
 4. **Metica route.** Pass the chosen user id to every `MeticaInitConfig`, the analytics-only one included: the game's own id with option 2, otherwise `ABAssignment.UserId` (or the `UserId` of an `AssignmentResult` the code already holds: it is the same id). Report `AdsInitStage.Started` just before the MeticaSDK init, and the outcome with the SmartFloors group and forced-holdout flag once init returns.
 5. **MAX route.** Call `MaxSdk.SetUserId` with the same id before `MaxSdk.InitializeSdk()`. Report `AdsInitStage.Started` before the init and the outcome from the game's `OnSdkInitializedEvent` handler, back on the main thread.
-6. **Placements.** Pass every placement through `ABAssignment.TagPlacement` on both routes, and pass `ABAssignment.TagPlacement(null)` to a show call that has no placement argument. Set the tagged banner / MRec placement right after each create, re-create included, and add a setter with `ABAssignment.TagPlacement(null)` where the game sets none. Never store a tagged string.
+6. **Placements.** Pass every placement through `ABAssignment.TagPlacement` on both routes, and pass `ABAssignment.TagPlacement(null)` to a show call that has no placement argument. Set the tagged banner / MRec placement right after each create, re-create included, and add a setter with `ABAssignment.TagPlacement(null)` where the game sets none. Never keep a tagged string in PlayerPrefs or a save file.
 7. **Own id.** With option 2 or 3, add the `ReportCustomId(<GameId>)` shape: next to the ads-start read for option 2, and on the main thread where the game's id first exists for option 3.
 
 When an edited file compiles into an assembly definition, that asmdef's `references` need `AB.Assignment`, and `MaxSdk.Scripts` when the edit adds a `MaxSdk` call: add each one the list does not hold yet.

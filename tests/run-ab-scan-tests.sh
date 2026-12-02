@@ -100,6 +100,38 @@ bash "$SCAN" "$WORK/variable-mode" > "$WORK/variable-mode.json"
 check "a mode the scan cannot read is a question, not a Remote Config verdict" \
   'has "$WORK/variable-mode.json" "\"mode\": \"unknown\"" && has "$WORK/variable-mode.json" "Which AssignmentMode does ABAssignment.SetAssignmentMode set at Assets/Game/Ads.cs:10?" && ! has "$WORK/variable-mode.json" "ab_assignment_remote_config_reported\", \"level\""'
 
+mkdir -p "$WORK/review/Assets/Game" "$WORK/review/Assets/Scripts/AB/Tests" "$WORK/review/Assets/Scripts/Ads/MaxSdk"
+cat > "$WORK/review/Assets/Game/Ads.cs" <<'EOF'
+class Ads : IAds
+{
+    void Boot()
+    {
+        ABAssignment.SetAssignmentMode(isOwn ? AssignmentMode.ClientManaged : AssignmentMode.Automatic);
+        ABAssignment.ReportAdsInit(AdsInitStage.Started);
+        MaxSdk.ShowInterstitial(
+            adUnitId, ABAssignment.TagPlacement(placement));
+        Login("eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abc", ABAssignment.UserId);
+    }
+    void IAds.SetBannerPlacement(string adUnitId, string placement) { }
+    [Preserve] public void SetMRecPlacement(string adUnitId, string placement) { }
+    public delegate void SetBannerPlacement(string adUnitId, string placement);
+    public new void ShowBanner(string adUnitId) { }
+}
+EOF
+printf 'class AbBoot { void Awake() { ABAssignment.Initialize(options); } }\n' > "$WORK/review/Assets/Scripts/AB/Tests/AbBoot.cs"
+printf 'class MaxAds { void Start() { MaxSdk.InitializeSdk(); MaxSdk.CreateBanner("b", pos); } }\n' > "$WORK/review/Assets/Scripts/Ads/MaxSdk/MaxAds.cs"
+bash "$SCAN" "$WORK/review" > "$WORK/review.json"
+check "SetAssignmentMode with a conditional argument is unknown" \
+  'has "$WORK/review.json" "\"mode\": \"unknown\""'
+check "explicit, attributed, delegate and new-modifier declarations do not hide the placement FAIL" \
+  'has "$WORK/review.json" "\"rule\": \"ab_assignment_placements_tagged\"" && [ "$(grep -c "\"definition\": true" "$WORK/review.json")" -eq 4 ]'
+check "Tests and MaxSdk folders inside Assets are game code" \
+  'has "$WORK/review.json" "Assets/Scripts/AB/Tests/AbBoot.cs" && has "$WORK/review.json" "Assets/Scripts/Ads/MaxSdk/MaxAds.cs" && ! has "$WORK/review.json" "ab_assignment_initialized\", \"level\""'
+check "a call on a continuation line is a call" \
+  'has "$WORK/review.json" "\"line\": 8, \"owner\": \"game\", \"definition\": false, \"kinds\": [\"tag_placement\",\"ABAssignment.TagPlacement\"]"'
+check "a token with dots is redacted" \
+  '! has "$WORK/review.json" "eyJhbGciOiJIUzI1NiJ9"'
+
 bash "$SCAN" "$WORK/missing" > /dev/null 2>&1
 check "a missing project exits 2" '[ $? -eq 2 ]'
 
