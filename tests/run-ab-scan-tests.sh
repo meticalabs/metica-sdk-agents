@@ -44,6 +44,8 @@ rm "$WORK/unfetched/Packages/manifest.json.bak"
 bash "$SCAN" "$WORK/unfetched" > "$WORK/unfetched.json"
 check "manifest packages with no source on disk are one question, vendor and on-disk packages left out" \
   'has "$WORK/unfetched.json" "\"Packages/manifest.json lists com.studio.missing, com.studio.local, and no source for them is under Packages/ or Library/PackageCache/"'
+check "the unscanned-package entry does not answer the other questions" \
+  'has "$WORK/unfetched.json" "The entry does not answer the questions below."'
 check "unscanned packages do not remove a verdict" \
   '[ "$(verdict_count "$WORK/unfetched.json")" -eq 1 ] && has "$WORK/unfetched.json" "\"rule\": \"ab_assignment_user_id_known\""'
 

@@ -197,6 +197,7 @@ With no such `file:line`, the verdict stays FAIL.
 | No `ABAssignment.ReportAdsInit` call | `ab_assignment_ads_init_reported` | FAIL |
 
 Any other banner-like call (a name such as `ShowBanner` or `Banner.Show` outside the `MaxSdk` / `MeticaSdk.Ads` API) is a question in `for_the_model`: the name alone does not prove an ad.
+Answer it from the game-code call. When it is an ad banner with no `TagPlacement` argument and no placement setter, the rule is FAIL, also when the wrapper behind the call has no source in the project.
 
 The scan's `for_the_model` list holds what text cannot decide.
 Answer each question from the code, then judge its rule from the answer.

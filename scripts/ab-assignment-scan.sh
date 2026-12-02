@@ -176,7 +176,7 @@ function missing(rule, reason, sites, call, kind) {
 }
 END {
   if (ENVIRON["AB_SCAN_UNSCANNED"] != "")
-    question("Packages/manifest.json lists " ENVIRON["AB_SCAN_UNSCANNED"] ", and no source for them is under Packages/ or Library/PackageCache/, so the scan did not read them. A call the verdicts report as missing can be in one of them: such a verdict takes the scan exit only when game code on that route calls into one of these packages (cite that call).")
+    question("Packages/manifest.json lists " ENVIRON["AB_SCAN_UNSCANNED"] ", and no source for them is under Packages/ or Library/PackageCache/, so the scan did not read them. A verdict above takes the scan exit only when game code on that route calls into one of these packages (cite that call), and a route with no init hit can be in one of them. The entry does not answer the questions below.")
   max_inits = seen["live", "max_init"]; set_user_ids = seen["live", "max_set_user_id"]
   if (max_inits != "" && set_user_ids == "")
     missing("ab_assignment_user_id_known", "MaxSdk.InitializeSdk runs and nothing in game code or studio wrappers calls MaxSdk.SetUserId, so the MAX route has no user id", max_inits, "MaxSdk.SetUserId", "max_set_user_id")
@@ -186,7 +186,7 @@ END {
     if (sdk_banners != "")
       missing("ab_assignment_placements_tagged", "A MaxSdk / MeticaSdk banner or MRec is created or shown and nothing in game code or studio wrappers calls a banner / MRec placement setter", sdk_banners, "A banner / MRec placement setter", "banner_mrec_placement_setter")
     if (other_banners != "")
-      question("Are these ad banners or MRecs (" other_banners ")? An ad banner or MRec with no TagPlacement and no placement setter fails ab_assignment_placements_tagged.")
+      question("Are these ad banners or MRecs (" other_banners ")? Answer from the game code at each site: a call on the object that game code also shows interstitial or rewarded ads through is an ad banner. An ad banner or MRec with no TagPlacement and no placement setter fails ab_assignment_placements_tagged. A wrapper with no source in the project does not change that: the game-code call passes no tagged placement.")
   }
   if (mode_client != "" && mode_automatic != "") mode_unknown = add_site(mode_unknown, mode_client ", " mode_automatic)
   client_managed = (mode_client != "" && mode_unknown == "")
