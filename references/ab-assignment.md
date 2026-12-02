@@ -153,6 +153,7 @@ It reads `.cs` source one line at a time.
 It sees no compiled plugin and no call split across two lines.
 A hit with `definition: true` is a method declaration, not a call.
 A hit with owner `sample` (code under `Assets/Samples/`) never decides a verdict: when a call exists only there, the scan asks in `for_the_model` whether game code calls into it.
+A package that `Packages/manifest.json` lists with no source under `Packages/` or `Library/PackageCache/` is not read: the scan names it in `for_the_model`, unless it is an SDK or Unity package (`com.unity.*`, `com.applovin.*`, `com.google.*`, `com.metica.*`, `com.abassignment.unity`).
 
 Its `verdicts` are final, because a text search proves them.
 Neither the skill nor the validator turns one into PASS.
@@ -174,6 +175,7 @@ With no such `file:line`, the verdict stays FAIL.
 | No `ABAssignment.ReportAdsInit` call | `ab_assignment_ads_init_reported` | FAIL |
 
 Any other banner-like call (a name such as `ShowBanner` or `Banner.Show` outside the `MaxSdk` / `MeticaSdk.Ads` API) is a question in `for_the_model`: the name alone does not prove an ad.
+Answer it from the game-code call. When it is an ad banner with no `TagPlacement` argument and no placement setter, the rule is FAIL, also when the wrapper behind the call has no source in the project.
 
 The scan's `for_the_model` list holds what text cannot decide.
 Answer each question from the code, then judge its rule from the answer.
