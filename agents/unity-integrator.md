@@ -433,7 +433,7 @@ Detected remote-config provider: firebase (3 of 71 .cs files import Firebase.Rem
 Detected dominant namespace: MyGame.Services (38 of 71 .cs files)
 Detected CMP: google-ump (UserMessagingPlatform — ConsentForm.LoadAndShowConsentFormIfRequired)
   → init will be consent-gated: no auto-init hook; wire Initialize(bool, bool) from the CMP callback (Step 7)
-Detected AB Assignment: com.abassignment.unity 2.2.1
+Detected AB Assignment: com.abassignment.unity 2.3.0
   -> the original Max path is kept (max mode switchable); run the ab-assignment skill after this run
 Resolved adapter folder: Assets/Scripts/Ads/Metica   (next to wrapper AdManager.cs)
 Resolved namespace wrap: MyGame.Services.Metica
@@ -469,7 +469,7 @@ Confirm these inferences:
   - shape          = static_class                      (suggested from host's ad code; see Step 2.5 Signal 4 — ASK NOW)
   - max mode       = <ASK NOW when MaxSDK is present — see below>
   - CMP            = google-ump → consent-gated init (no auto-init hook; you wire Initialize(bool,bool) from the CMP callback — Step 7)
-  - ab assignment = com.abassignment.unity 2.2.1 -> Max path kept (max mode switchable); wiring is the ab-assignment skill's job
+  - ab assignment = com.abassignment.unity 2.3.0 -> Max path kept (max mode switchable); wiring is the ab-assignment skill's job
 ```
 
 If discovery found **more than one** wrapper candidate, list them here and require the user to pick one — never default silently.

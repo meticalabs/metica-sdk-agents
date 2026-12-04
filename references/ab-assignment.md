@@ -6,14 +6,36 @@ It has no dependency on MeticaSDK, MAX or Firebase: the game wires those, and th
 This file is the single source of truth for how the package is wired next to MeticaSDK.
 The `ab-assignment` skill (which wires the package) and the validator (`ab_assignment_*` rules) both read it. The integrator reads only "Detecting the package", to keep the game's MAX path when the package is installed.
 The package's own README is the upstream reference: <https://github.com/meticalabs/ab-assignment-unity>.
-The rules below follow package version 2.2.1.
+The rules below follow package version 2.3.0, installed with this line in `Packages/manifest.json`:
+
+```json
+"com.abassignment.unity": "https://github.com/meticalabs/ab-assignment-unity.git?path=/Packages/com.abassignment.unity#v2.3.0"
+```
 
 ## Detecting the package
 
 - Present: `Packages/manifest.json` lists `"com.abassignment.unity"`, `Packages/com.abassignment.unity/` exists (embedded copy), the package sources are copied under `Assets/` (an `AB.Assignment.asmdef` or a `namespace AB.Assignment` there), or game code calls `ABAssignment.`. Game code uses `using AB.Assignment;` and the static class `ABAssignment`.
 - Legacy: `"com.metica.assignment"` (below 2.0.0, class `MeticaAssignment`). Tell the user to move to `com.abassignment.unity` first; the shapes below use the 2.x names.
-- Version: `ReportCustomId`, `SetAssignmentMode` and `ReportClientAssignment` exist from 2.2.0. Check for the symbol in the installed package source, not the version string: the `package.json` at tag v2.2.0 still says 2.1.0, and an embedded or copied package has no manifest pin. A project whose source lacks the symbol and needs its own player id or client-managed mode moves to 2.2.0 or later first.
+- Version: `ReportCustomId`, `SetAssignmentMode` and `ReportClientAssignment` exist from 2.2.0. Check for the symbol in the installed package source, not the version string: the `package.json` at tag v2.2.0 still says 2.1.0, and an embedded or copied package has no manifest pin. A project whose source lacks the symbol and needs its own player id or client-managed mode moves to 2.2.0 or later first. 2.3.0 has the same API as 2.2.x, so moving to it changes no game code (see "Package versions").
 - Mode: a `ABAssignment.SetAssignmentMode(AssignmentMode.ClientManaged)` call (the argument, not a comparison elsewhere) means **client-managed** mode; when the argument is a variable or a conditional, the code that sets it decides (the game decides the group and reports it). Otherwise the mode is **automatic** (the package decides from the Firebase Remote Config parameter `metica_assignment`).
+
+## Package versions
+
+What each 2.x release adds to the package's behaviour:
+
+- **2.1.0:** with `"enabled": false` the kill switch wins over `SetDebugOverride(Group.Metica)` in development builds, with a warning that says so. After `ReportAdsInit(SkippedLowMemory)`, one later `Started` plus one outcome is sent as a second `upliftAdsInit` row (rule 7), so analysis takes the last `upliftAdsInit` row per `session_id`.
+- **2.2.0 (2.2.1 has the same code and the corrected `package.json` version):** custom id mapping and client-managed assignment.
+  - `ABAssignment.ReportCustomId(customId, source = null)` sends an `upliftCustomIdMapping` event that maps a game id to `ABAssignment.UserId` (carried as `assignment_user_id`). It works at any time, before or after `Initialize` and the group decision, and never decides the group.
+  - `ABAssignment.SetAssignmentMode(AssignmentMode.ClientManaged)` and `ABAssignment.ReportClientAssignment(group, providerUserId, experimentId = null)` let a game that splits players itself report its group and the user id its ad stack used (`null` until known; reporting it later sends one more event). `upliftAssignment` then has `config_source = "client_managed"`, `assignment_user_id` and, once known, `provider_user_id`. The mode is per session and is set before the group is needed.
+- **2.3.0:** every event carries the app version (below). The API is the same as 2.2.x.
+
+### App version on every event (2.3.0)
+
+- Every event the package sends (`upliftAssignment`, `upliftConfigFetch`, `upliftAdsInit`, `upliftCustomIdMapping`) has a top-level `appVersion` field right after `platform`: `eventType`, `eventId`, `appId`, `eventTime`, `userId`, `platform`, `appVersion`, `customPayload`. It is the same field MeticaSDK sends on its own events, and it fills the `appversion` column of the `uplift_assignment`, `uplift_config_fetch` and `uplift_ads_init` tables.
+- The value is read once at session start: `Application.version` (the Version in Player Settings) in the Unity package, `PackageInfo.versionName` in the Android library.
+- The version is stored with each queued event (key `app_version` in `metica_assignment_queue_v1`), so an event queued by one build and sent by the next keeps the version of the build that logged it. An event queued by 2.2.1 or earlier is sent without `appVersion`.
+- An empty version leaves the field out. A version longer than 200 characters is cut like a payload string.
+- `customPayload`, the request URL and the `EventLogged` payload are the same as in 2.2.x. The game needs no code for this.
 
 ## Rules
 
