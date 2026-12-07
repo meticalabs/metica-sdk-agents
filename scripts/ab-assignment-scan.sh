@@ -12,7 +12,28 @@ export AB_SCAN_PROJECT="$PWD"
 
 CALL='[[:space:]]*\('
 PATTERN="MeticaSdk\.(Initialize|InitializeAsync|InitializeAnalytics)$CALL|MeticaInitConfig$CALL|MaxSdk\.(InitializeSdk|SetUserId)$CALL|ABAssignment\.[A-Za-z]+|TagPlacement$CALL|Create(Banner|MRec|Mrec)$CALL|Show(Banner|MRec|Mrec|Interstitial|Rewarded|RewardedAd|AppOpenAd)$CALL|(Banner|MRec|Mrec|Interstitial|Rewarded|AppOpen)\.Show$CALL|Set(Banner|MRec|Mrec)Placement$CALL"
-VENDOR='^Assets/(MeticaSdk|MaxSdk)/|^(Packages|Library/PackageCache)/(com\.unity\.|com\.applovin\.|com\.google\.|com\.metica\.|com\.abassignment\.unity)'
+VENDOR_PACKAGES='com\.unity\.|com\.applovin\.|com\.google\.|com\.metica\.|com\.abassignment\.unity'
+VENDOR="^Assets/(MeticaSdk|MaxSdk)/|^(Packages|Library/PackageCache)/($VENDOR_PACKAGES)"
+
+package_on_disk() {
+  [ -d "Packages/$1" ] && return 0
+  compgen -G "Library/PackageCache/$1@*" > /dev/null && return 0
+  compgen -G 'Packages/*/package.json' > /dev/null &&
+    grep -qsE "\"name\"[[:space:]]*:[[:space:]]*\"${1//./\\.}\"" Packages/*/package.json
+}
+
+AB_SCAN_UNSCANNED=""
+if [ -f Packages/manifest.json ]; then
+  AB_SCAN_UNSCANNED="$(
+    tr -d '\r\n' < Packages/manifest.json |
+      sed -nE 's/.*"dependencies"[[:space:]]*:[[:space:]]*\{([^}]*)\}.*/\1/p' |
+      { grep -oE '"[^"]+"[[:space:]]*:' || true; } | sed -E 's/^"([^"]+)".*/\1/' |
+      { grep -vE "^($VENDOR_PACKAGES)" || true; } |
+      while IFS= read -r package; do package_on_disk "$package" || printf '%s, ' "$package"; done
+  )"
+  AB_SCAN_UNSCANNED="${AB_SCAN_UNSCANNED%, }"
+fi
+export AB_SCAN_UNSCANNED
 
 roots=()
 for root in Assets Packages Library/PackageCache; do
@@ -118,7 +139,7 @@ BEGIN { copies = split(ENVIRON["AB_SCAN_PACKAGE_COPY"], copy, "\n") }
   if (!match($0, /:[0-9]+:/)) next
   file = substr($0, 1, RSTART - 1); line = substr($0, RSTART + 1, RLENGTH - 2); code = substr($0, RSTART + RLENGTH)
   sub(/^[ \t]+/, "", code)
-  if (code ~ /^(\/\/|\/\*|\*)/ || ("/" file) ~ /\/\.|~\/|\/Editor\// || file ~ /^(Packages|Library\/PackageCache)\/.*\/(Tests|MeticaSdk|MaxSdk)\// || package_copy(file)) next
+  if (code ~ /^(\/\/|\/\*|\*)/ || ("/" file) ~ /\/\.|~\/|\/Editor\// || file ~ /^(Packages|Library\/PackageCache)\/.*\/Tests\// || package_copy(file)) next
   usage = body_of(code)
   owner = owner_of(file); scope = (owner == "sample") ? "sample" : "live"
   kinds = kinds_of(usage); definition = 0
@@ -154,6 +175,8 @@ function missing(rule, reason, sites, call, kind) {
   else question(call " is called only in sample code (" seen["sample", kind] "). Does game code call into that sample code? If it does not, " rule " fails: " reason ".")
 }
 END {
+  if (ENVIRON["AB_SCAN_UNSCANNED"] != "")
+    question("Packages/manifest.json lists " ENVIRON["AB_SCAN_UNSCANNED"] ", and no source for them is under Packages/ or Library/PackageCache/, so the scan did not read them. A verdict above takes the scan exit only when game code on that route calls into one of these packages (cite that call), and a route with no init hit can be in one of them. The entry does not answer the questions below.")
   max_inits = seen["live", "max_init"]; set_user_ids = seen["live", "max_set_user_id"]
   if (max_inits != "" && set_user_ids == "")
     missing("ab_assignment_user_id_known", "MaxSdk.InitializeSdk runs and nothing in game code or studio wrappers calls MaxSdk.SetUserId, so the MAX route has no user id", max_inits, "MaxSdk.SetUserId", "max_set_user_id")
@@ -163,7 +186,7 @@ END {
     if (sdk_banners != "")
       missing("ab_assignment_placements_tagged", "A MaxSdk / MeticaSdk banner or MRec is created or shown and nothing in game code or studio wrappers calls a banner / MRec placement setter", sdk_banners, "A banner / MRec placement setter", "banner_mrec_placement_setter")
     if (other_banners != "")
-      question("Are these ad banners or MRecs (" other_banners ")? An ad banner or MRec with no TagPlacement and no placement setter fails ab_assignment_placements_tagged.")
+      question("Are these ad banners or MRecs (" other_banners ")? Answer from the game code at each site: a call on the object that game code also shows interstitial or rewarded ads through is an ad banner. An ad banner or MRec with no TagPlacement and no placement setter fails ab_assignment_placements_tagged. A wrapper with no source in the project does not change that: the game-code call passes no tagged placement.")
   }
   if (mode_client != "" && mode_automatic != "") mode_unknown = add_site(mode_unknown, mode_client ", " mode_automatic)
   client_managed = (mode_client != "" && mode_unknown == "")
