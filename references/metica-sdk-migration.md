@@ -34,6 +34,24 @@ When verifying a verdict that turns on SDK behavior, read the vendored SDK sourc
 
 ---
 
+## 2.45.x → 2.46.0
+
+Source-of-truth diff: `metica-unity` `v2.45.5 → v2.46.0` (Android and iOS native `2.6.0`), plus the [2.46.0 release notes](https://github.com/meticalabs/metica-unity-package/releases/tag/v2.46.0).
+Additive at the Unity API surface: no symbol is obsoleted or changes signature.
+
+| Symbol | Class | Question / detail | Migration action |
+|--------|-------|-------------------|------------------|
+| `MeticaAd.dspName` | new-optional | Name of the demand-side platform that won the ad. MAX sets it for ads served through AppLovin Exchange. | Read as needed; no existing reads break. |
+| `MeticaAdNetworkResponse.credentials` | new-optional | The network's own ad unit credentials, as MAX reports them in `NetworkResponseInfo.Credentials`. | Read as needed; no existing reads break. |
+| `MeticaAdNetworkResponse.mediatedNetworkErrorCode` / `mediatedNetworkErrorMessage` / `adLoadFailureInfo` / `errorLatencyMillis`, and `MeticaAdError.mediatedNetworkErrorCode` / `mediatedNetworkErrorMessage` | new-optional | Why a network failed in the waterfall. | Read as needed for diagnostics; no existing reads break. |
+| Banner position (Android) | behavior-changed | Banners are centred inside the safe area and re-positioned when the device rotates. | Confirm any UI laid out around the banner still fits; no code edit. |
+| Banner destroy then create (Android) | behavior-changed | A banner that is destroyed and created again in quick succession stays visible. | None. |
+| `MeticaSdk.Ads.SetBannerWidth` (Android) | behavior-changed | A call with the width that is already applied no longer reloads the banner. | None. |
+| Banner refresh (iOS) | behavior-changed | MAX preloads banner refreshes. | None. |
+| Android build dependency | behavior-changed | The SDK depends on `com.google.android.gms:play-services-tflite-java:16.5.0`, which External Dependency Manager resolves. The minimum Android API level is 23. | Run dependency resolution after the upgrade. With MAX plugin 8.6.6, use External Dependency Manager 1.2.189 or newer: with 1.2.188 the iOS app fails at launch because `AppLovinSDK.framework` is not embedded. |
+
+---
+
 ## 2.4.x → 2.45.0
 
 Source-of-truth diff: `metica-unity` `v2.4.3 → v2.45.0` (Android native `2.4.x → 2.5.0`).
