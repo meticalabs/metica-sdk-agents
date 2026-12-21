@@ -60,7 +60,7 @@ Additive at the Unity API surface: no symbol is obsoleted or changes signature.
 |--------|-------|-------------------|------------------|
 | `MeticaAd.dspName` | new-optional | Name of the demand-side platform that won the ad. MAX sets it for ads served through AppLovin Exchange. | Read as needed; no existing reads break. |
 | `MeticaAdNetworkResponse.credentials` | new-optional | The network's own ad unit credentials, as MAX reports them in `NetworkResponseInfo.Credentials`. | Read as needed; no existing reads break. |
-| `MeticaAdNetworkResponse.mediatedNetworkErrorCode` / `mediatedNetworkErrorMessage` / `adLoadFailureInfo` / `errorLatencyMillis`, and `MeticaAdError.mediatedNetworkErrorCode` / `mediatedNetworkErrorMessage` | new-optional | Why a network failed in the waterfall. | Read as needed for diagnostics; no existing reads break. |
+| `MeticaAdNetworkResponse.mediatedNetworkErrorCode` / `mediatedNetworkErrorMessage` / `adLoadFailureInfo` / `errorLatencyMillis` | new-optional | Why a network failed in the waterfall. | Read as needed for diagnostics; no existing reads break. |
 | Banner position (Android) | behavior-changed | Banners are centred inside the safe area and re-positioned when the device rotates. | Confirm any UI laid out around the banner still fits; no code edit. |
 | Banner destroy then create (Android) | behavior-changed | A banner that is destroyed and created again in quick succession stays visible. | None. |
 | `MeticaSdk.Ads.SetBannerWidth` (Android) | behavior-changed | A call with the width that is already applied no longer reloads the banner. | None. |

@@ -8,7 +8,7 @@ schema: "metica-versions/1.0.0"
 latest: "2.46.1"
 
 versions:
-  # 2.46.1 keeps the 2.46.0 minimums (release notes).
+  # 2.46.1 keeps the 2.46.0 minimums (Android SDK 2.6.2 minSdk 23, MeticaDependencies.xml otherwise unchanged).
   "2.46.1":
     platforms: ["android"]
     unity_min: "2021.3"
