@@ -33,7 +33,7 @@ MeticaSdk 2.4.0 covers the core ad lifecycle (load/show/destroy) for banners, MR
 ### Key API Pattern Differences
 
 - **Namespace shift**: All ad methods move from `MaxSdk.*` static calls to `MeticaSdk.Ads.*` instance methods (e.g., `MaxSdk.LoadInterstitial(id)` → `MeticaSdk.Ads.LoadInterstitial(id)`)
-- **MAX-specific functions via sub-accessor**: Privacy read-back, muted state, debugger, and CMP flow are accessed via `MeticaSdk.Ads.Max.*` (the `MeticaApplovinFunctions` interface)
+- **MAX-specific functions via sub-accessor**: Privacy read-back, muted state, debugger, and CMP flow are accessed via `MeticaSdk.Ads.Max.*` (the `MeticaApplovinFunctions` interface). They work only once `MeticaSdk.Initialize` (with a `MeticaMediationInfo`) has been called: before that a call throws on Android and does nothing on iOS (`TrackEvent` drops the event on both). MAX code usually makes its settings before `MaxSdk.InitializeSdk()`, so those calls move into the init callback, before the first load. A key MAX reads only while it starts, such as `disable_b2b_ad_unit_ids`, has no effect there
 - **Initialization**: MaxSdk uses `MaxSdk.InitializeSdk(string[])` with a callback event `MaxSdkCallbacks.OnSdkInitializedEvent`. MeticaSdk uses `MeticaSdk.Initialize(MeticaInitConfig, MeticaMediationInfo?, Action<MeticaInitResponse>?)` with an inline callback or async variant
 - **Callback signatures**: MaxSdk callbacks pass `(string adUnitId, AdInfo)` tuples. MeticaSdk callbacks pass a single `MeticaAd` object (which contains the `adUnitId`). Error callbacks pass `MeticaAdError` instead of `(string adUnitId, ErrorInfo)`
 - **Event naming**: `OnAdLoadedEvent` → `OnAdLoadSuccess`; `OnAdDisplayedEvent` → `OnAdShowSuccess`; `OnAdHiddenEvent` → `OnAdHidden`; `OnAdReceivedRewardEvent` → `OnAdRewarded`
@@ -59,7 +59,7 @@ MeticaSdk 2.4.0 covers the core ad lifecycle (load/show/destroy) for banners, MR
 | MaxSdk | MeticaSdk | Notes |
 |--------|-----------|-------|
 | `MaxSdk.InitializeSdk(string[] adUnitIds = null)` | `MeticaSdk.Initialize(MeticaInitConfig, MeticaMediationInfo?, Action<MeticaInitResponse>?)` | MeticaSdk requires explicit config object with ApiKey/AppId/UserId; supports inline callback instead of static event; also has `InitializeAsync` returning `Task<MeticaInitResponse>` |
-| `MaxSdk.IsInitialized()` | `MeticaSdk.Ads.Max.IsSuccessfullyInitialized()` | Available via the Max sub-accessor |
+| `MaxSdk.IsInitialized()` | `MeticaSdk.Ads.Max.IsSuccessfullyInitialized()` | Available via the Max sub-accessor; throws on Android before `MeticaSdk.Initialize` has been called |
 | `MaxSdk.Version` | `MeticaSdk.Version` | Direct equivalent |
 | `MaxSdk.SetUserId(string)` | `MeticaInitConfig.UserId` | Set at initialization time via config object |
 | `MaxSdkCallbacks.OnSdkInitializedEvent` | `Action<MeticaInitResponse>` callback parameter | Inline callback or async pattern replaces static event |
@@ -73,7 +73,7 @@ MeticaSdk 2.4.0 covers the core ad lifecycle (load/show/destroy) for banners, MR
 | `MaxSdk.HasUserConsent()` | `MeticaSdk.Ads.Max.HasUserConsent()` | Available via Max sub-accessor |
 | `MaxSdk.IsUserConsentSet()` | `MeticaSdk.Ads.Max.IsUserConsentSet()` | Available via Max sub-accessor |
 | `MaxSdk.CmpService.ShowCmpForExistingUser(Action<MaxCmpError>)` | `MeticaSdk.Ads.Max.ShowCmpForExistingUser(Action<string?>)` | Callback overload since MeticaSdk 2.4.1 — invoked once with `null` on success or the AppLovin error message on failure; a parameterless fire-and-forget overload also exists |
-| `MaxCmpService.HasSupportedCmp` | `MeticaSdk.Ads.Max.HasSupportedCmp()` | Since MeticaSdk 2.4.1. Property → method; must be called after `MeticaSdk.Initialize` completes — pre-init it returns `false` with a warning |
+| `MaxCmpService.HasSupportedCmp` | `MeticaSdk.Ads.Max.HasSupportedCmp()` | Since MeticaSdk 2.4.1. Property → method; must be called after `MeticaSdk.Initialize` completes — before `Initialize` has been called it throws on Android, and until init completes the value is not reliable |
 
 ### Banners
 
@@ -173,9 +173,9 @@ MeticaSdk 2.4.0 covers the core ad lifecycle (load/show/destroy) for banners, MR
 
 | MaxSdk | MeticaSdk | Notes |
 |--------|-----------|-------|
-| `MaxSdk.SetMuted(bool)` | `MeticaSdk.Ads.Max.SetMuted(bool)` | Available via Max sub-accessor |
+| `MaxSdk.SetMuted(bool)` | `MeticaSdk.Ads.Max.SetMuted(bool)` | Available via Max sub-accessor; call it in the init callback or later |
 | `MaxSdk.IsMuted()` | `MeticaSdk.Ads.Max.IsMuted()` | Available via Max sub-accessor |
-| `MaxSdk.SetExtraParameter(string, string)` | `MeticaSdk.Ads.Max.SetExtraParameter(string, string?)` | Available via Max sub-accessor |
+| `MaxSdk.SetExtraParameter(string, string)` | `MeticaSdk.Ads.Max.SetExtraParameter(string, string?)` | Available via Max sub-accessor; call it in the init callback, before the first load |
 | `MaxSdk.SetVerboseLogging(bool)` | `MeticaSdk.SetLogEnabled(bool)` | Different name; MeticaSdk controls its own logging level |
 | `MaxSdk.ShowMediationDebugger()` | `MeticaSdk.Ads.Max.ShowMediationDebugger()` | Available via Max sub-accessor |
 

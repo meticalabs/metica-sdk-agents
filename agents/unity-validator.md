@@ -426,7 +426,21 @@ ones grep gets wrong):
 
 - `format_path_symmetry` — **behavioral, ADVISORY.** The full-screen formats (interstitial, rewarded) should be **structurally symmetric**: same load-failure retry shape, same already-loaded fast path, same auto-reload-on-hidden, same callback parity. An asymmetry not explained by format semantics (e.g. rewarded retries on load-fail but interstitial doesn't) is a **prime suspect** — surface it, citing the two divergent paths. A lead, not a proven defect.
 - `callbacks_fire_on_every_path` — **behavioral, FAIL-capable.** Every stored ad callback (`onLoad` / `onShow` / reward / …) must be invoked **exactly once on every terminal path**: the already-loaded fast path (a show requested when an ad is already ready must still fire the callback), load failure, show failure, and hidden-without-reward. FAIL a stored callback that is provably **parked and never fired** on a reachable path (the game's UI then waits forever → "looks slow"), or a **stale** callback that leaks into the next show. ADVISORY with `unresolved` when the control flow can't be fully traced. Cite the store site → the path with no invocation.
-- `init_callback_all_paths` — **behavioral, FAIL-capable.** The init-done callback (`OnInitialized`) must fire on **every** path through initialization, including early-return and empty/failed-config paths — games kick off their first loads inside it, so a skipped callback means no ads ever load. **Also** verify auction-affecting extra parameters are set **before** the init-done callback fires. FAIL an init path that returns without invoking the callback; ADVISORY if untraceable.
+- `init_callback_all_paths` — **behavioral, FAIL-capable.** The init-done callback (`OnInitialized`) must fire on **every** path through initialization, including early-return and empty/failed-config paths — games kick off their first loads inside it, so a skipped callback means no ads ever load. **Also** verify auction-affecting extra parameters are set **before the first load**; for the global one, `MeticaSdk.Ads.Max.SetExtraParameter`, see `max_accessor_after_init`. FAIL an init path that returns without invoking the callback; ADVISORY if untraceable.
+- `max_accessor_after_init` — **behavioral, FAIL-capable.** A `MeticaSdk.Ads.Max.*` call works only
+  once `MeticaSdk.Initialize` / `InitializeAsync` (the init with a `MeticaMediationInfo`) has been
+  called. Before that the call throws `IllegalStateException` on Android and does nothing on iOS
+  (`TrackEvent` drops the event on both). An analytics-only init does not count. The usual cause is a
+  MAX setting such as `MaxSdk.SetExtraParameter(` or `MaxSdk.SetMuted(` renamed in place, because MAX
+  code makes those calls before `MaxSdk.InitializeSdk()`. The recommended place for a setting is the
+  start of the init callback, before the first load. **FAIL** a call provably reachable before that
+  `Initialize` call; cite the call → the `Initialize` that comes later. **PASS** when every call runs
+  after it, or when there is none. **ADVISORY** when a call that returns a value (consent, CMP, country
+  code) can run before the init callback, because the value is not reliable yet; when a key MAX reads
+  only while it starts, such as `disable_b2b_ad_unit_ids`, is set after `Initialize`, because it has
+  no effect there; and, with `unresolved`, when the order can't be traced.
+  `MeticaSdk.Ads.SetHasUserConsent` / `SetDoNotSell` are not part of this rule: they work before
+  init and belong there (`privacy_before_init`).
 - `init_reentry_guarded` — **behavioral, FAIL-capable.** The code path that performs init +
   callback subscriptions (`MeticaAdsCallbacks.<Format>.On* +=`) must not be re-executable at
   runtime: each re-run re-subscribes every handler, and every subsequent callback then fires
@@ -461,6 +475,9 @@ ones grep gets wrong):
   match. **FAIL** in any file that also references `MeticaSdk.` (Metica owns init, so the
   `MaxSdk.*` call is dead); **ADVISORY** in a pure-Max file (a side-by-side wrapper that may
   be intentionally kept). `detail` carries the suggested replacement.
+  **Exception:** a direct `MaxSdk.SetExtraParameter` before `MeticaSdk.Initialize` with a key MAX reads
+  only while it starts (such as `disable_b2b_ad_unit_ids`) is **ADVISORY**: the Metica form has no
+  effect on it, so ask the team to check on a device that the value is applied.
 - `max_api_unsupported` — for `kind=drop` rows (no Metica equivalent): same FAIL/ADVISORY
   model; `detail` advises removing the call or isolating it behind a Max-only path.
 - `MaxSdkUtils.*` (`kind=exempt`) is never flagged — stateless helpers, mix-safe.

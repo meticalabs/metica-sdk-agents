@@ -29,13 +29,19 @@
 # - `MaxSdkUtils.*` is exempt globally — see the trailing exempt row.
 # - Patterns should be as specific as the call site allows; for methods, include
 #   the open paren so `MaxSdk.Load` doesn't accidentally match `MaxSdk.LoadBanner(`.
+# - A `MeticaSdk.Ads.Max.*` replacement works only once MeticaSdk.Initialize (with
+#   a MeticaMediationInfo) has been called. Before that the call throws on Android
+#   and does nothing on iOS (TrackEvent drops the event on both). A MAX setting the
+#   game makes before MaxSdk.InitializeSdk therefore moves into the init callback,
+#   before the first load. Exception: a key MAX reads only while it starts, such as
+#   `disable_b2b_ad_unit_ids`, has no effect there.
 # - Lines starting with `#` and blank lines are skipped by the loader.
 
 # ============================================================================
 # Initialization
 # ============================================================================
 MaxSdk.InitializeSdk(	-	drop	Metica owns the AppLovinSdk init; the integrator's own InitializeSdk call must be removed.
-MaxSdk.IsInitialized(	MeticaSdk.Ads.Max.IsSuccessfullyInitialized	rename
+MaxSdk.IsInitialized(	MeticaSdk.Ads.Max.IsSuccessfullyInitialized	rename	Throws on Android before MeticaSdk.Initialize has been called. To test whether init is done, keep a flag set in the MeticaSdk.Initialize callback.
 MaxSdk.SetUserId(	MeticaInitConfig.UserId (set at init time)	signature-change	UserId moves into MeticaInitConfig constructor — not a runtime setter.
 MaxSdk.Version	MeticaSdk.Version	rename
 MaxSdkCallbacks.OnSdkInitializedEvent	Action<MeticaInitResponse> callback to MeticaSdk.Initialize	signature-change	Replace static event subscription with the callback parameter on MeticaSdk.Initialize.
@@ -48,7 +54,7 @@ MaxSdk.SetDoNotSell(	MeticaSdk.Ads.SetDoNotSell	rename
 MaxSdk.HasUserConsent(	MeticaSdk.Ads.Max.HasUserConsent	rename
 MaxSdk.IsUserConsentSet(	MeticaSdk.Ads.Max.IsUserConsentSet	rename
 MaxSdk.CmpService.ShowCmpForExistingUser(	MeticaSdk.Ads.Max.ShowCmpForExistingUser	signature-change	Callback changes Action<MaxCmpError> → Action<string?> (null on success, AppLovin error message on failure) — callback overload since SDK 2.4.1; on 2.4.0 only the parameterless fire-and-forget overload exists.
-MaxCmpService.HasSupportedCmp	MeticaSdk.Ads.Max.HasSupportedCmp()	signature-change	Since SDK 2.4.1. Property → method (add parens); call only after MeticaSdk.Initialize completes — pre-init it returns false with a warning. On 2.4.0 there is no equivalent.
+MaxCmpService.HasSupportedCmp	MeticaSdk.Ads.Max.HasSupportedCmp()	signature-change	Since SDK 2.4.1. Property → method (add parens); call only after MeticaSdk.Initialize completes — before Initialize has been called it throws on Android, and until init completes the value is not reliable. On 2.4.0 there is no equivalent.
 
 # ============================================================================
 # Banners
@@ -116,9 +122,9 @@ MaxSdk.SetAppOpenAdLocalExtraParameter(	-	drop	App Open Ads not supported.
 # ============================================================================
 # Settings / Configuration
 # ============================================================================
-MaxSdk.SetMuted(	MeticaSdk.Ads.Max.SetMuted	rename
+MaxSdk.SetMuted(	MeticaSdk.Ads.Max.SetMuted	rename	Call it in the MeticaSdk.Initialize callback or later: before Initialize has been called it throws on Android and does nothing on iOS.
 MaxSdk.IsMuted(	MeticaSdk.Ads.Max.IsMuted	rename
-MaxSdk.SetExtraParameter(	MeticaSdk.Ads.Max.SetExtraParameter	rename	Global MAX param. Per-format goes through MeticaSdk.Ads.SetXxxExtraParameter.
+MaxSdk.SetExtraParameter(	MeticaSdk.Ads.Max.SetExtraParameter	rename	Global MAX param. Call it in the MeticaSdk.Initialize callback, before the first load: before Initialize has been called it throws on Android and does nothing on iOS. A key MAX reads only while it starts (such as disable_b2b_ad_unit_ids) has no effect there: do not move it, ask the team. Per-format goes through MeticaSdk.Ads.SetXxxExtraParameter.
 MaxSdk.SetVerboseLogging(	MeticaSdk.SetLogEnabled	rename	Different surface — MeticaSdk.* (not .Ads.*).
 MaxSdk.ShowMediationDebugger(	MeticaSdk.Ads.Max.ShowMediationDebugger	rename
 MaxSdk.ShowCreativeDebugger(	-	drop	No MeticaSdk equivalent.

@@ -657,6 +657,10 @@ var _ads = gameObject.AddComponent<MeticaAdService>();   // (static_class/plain_
 
 The exact construct/attach line differs by `$SHAPE`; the bootstrap above is the `monobehaviour` illustration. Step 7's shape-tailored wiring block is the source of truth for how the host constructs the class and (when a CMP is present) calls `Initialize(hasUserConsent, doNotSell)` from the consent callback.
 
+**MAX settings made at startup (`MaxSdk.SetExtraParameter`, `MaxSdk.SetMuted` next to the Max bootstrap):** do not rename these in place. The game makes them before `MaxSdk.InitializeSdk()`, but the Metica form throws on Android until `MeticaSdk.Initialize` has been called. Move each one to the start of `OnInitialized` in `MeticaAdService`, before the first `Init<Format>` call. `SetHasUserConsent` / `SetDoNotSell` stay before `Initialize`.
+- **Rename in place** the `MeticaSdk.Ads.Max.*` calls that belong to a user action or to gameplay, and the ones that return a value: a mute toggle, `ShowMediationDebugger`, `ShowCmpForExistingUser`, `TrackEvent`, `IsMuted`, `HasUserConsent`, `HasSupportedCmp`. If one can run before init, guard it with a flag set in `OnInitialized`.
+- **Leave and report** a key MAX reads only while it starts, such as `disable_b2b_ad_unit_ids`. After init it has no effect, so keep the original call, list it in the Step 3 plan and in Step 7, and ask the team to check it on a device.
+
 **Method calls (receiver swap + casing/name remap per references/max-vs-metica-2.4.0-api.md):**
 
 ```csharp
@@ -968,6 +972,7 @@ Run the loop on `status: FAIL`, **max 3 iterations**:
 | `interstitial_setter_after_create` / `rewarded_setter_after_create` | autofix \| surface | Same as the banner/MRec setter rule: reorder when setter + `Create*`/load are in one method, else surface. |
 | `callbacks_fire_on_every_path` | surface | A parked/stale callback is a control-flow bug, not a line edit — surface the store site + the path with no invocation and stop. |
 | `init_callback_all_paths` | surface | An init path that skips `OnInitialized` (early-return / empty-config) is a logic fix — surface the path and stop. The integrator's own codegen always invokes the callback, so a FAIL is hand-rolled. |
+| `max_accessor_after_init` | autofix \| surface | A `MeticaSdk.Ads.Max.*` call runs before `MeticaSdk.Initialize` has been called. **autofix** a startup setting (`SetExtraParameter`, `SetMuted`) by moving it to the start of the init callback, before the first load. **surface** every other call and a key MAX reads only while it starts: the call's `file:line` → the `Initialize` that comes later, and stop. |
 | `init_gated_on_cmp` | surface | A CMP is present but `MeticaSdk.Initialize` runs before consent resolves — deferring init to the CMP completion callback is a control-flow fix, not a line edit. Surface the CMP call site + the un-gated `Initialize`, and stop. The integrator's own codegen emits an empty `__START_HOOK__` when a CMP is detected, so a FAIL is hand-rolled or a mis-wired host callback. |
 | `retry_ownership` | surface | Auto-retry disabled with no client retry path — surface the `disable_auto_retries` site and the missing retry, and stop. |
 | `sdk_calls_on_main_thread` | surface | An ad call issued off the Unity main thread (e.g. from a CMP/consent callback) needs marshaling to the main thread — a control-flow fix, not a line edit. Surface the off-main call site and stop. The integrator's own codegen drives all ad calls from `MonoBehaviour` lifecycle / main-thread paths, so a FAIL is hand-rolled. |
