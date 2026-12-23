@@ -178,7 +178,7 @@ ones grep gets wrong):
   **group**, never second-guess what comes back; when per-format routing is needed, key on the
   ad format / callback source, not on id equality with the requested unit. **PASS** when the
   returned id is only logged/attributed (no gating branch) or never compared. **Group-aware branching**
-  (`response.SmartFloors.UserGroup` / `IsForcedHoldout` driving load/show strategy) is the
+  (`response.SmartFloors.UserGroup` driving load/show strategy) is the
   sanctioned pattern and is **not** flagged by this rule. Cite the comparison → the ad-control
   branch it gates (≥2 evidence). `ADVISORY` with `unresolved` when the flow can't be traced —
   never a blind FAIL.
@@ -238,7 +238,7 @@ ones grep gets wrong):
   When a branch on `response.SmartFloors.UserGroup` / `.IsForcedHoldout` (or a stored copy)
   **gates ad loading/showing**, **FAIL** if any group is left with **no reachable
   `Load*`/`Show*` path** — e.g. `if (IsForcedHoldout) StartAdLoading();` with no `else` starves
-  the trial group of ads (the no-ads-for-trial regression the old analytics-only rule guarded).
+  the trial group (and every normal holdout user) of ads (the no-ads-for-trial regression the old analytics-only rule guarded).
   **PASS** when every group's branch reaches an ad-load path (holdout waterfall + trial single
   call). This rule checks **branch completeness**, not which strategy each group uses; it does not
   fire when the group is only logged/attributed (no ad-control branch). Cite the group read →
@@ -265,7 +265,9 @@ ones grep gets wrong):
   (artificial delays, retry/backoff shape), reload-on-hidden, show gating, callback
   subscriptions and handling, revenue forwarding, and placement/ad-unit usage — and surface each
   divergence: a holdout that doesn't behave like the baseline invalidates the trial-vs-holdout
-  comparison. `evidence` entries cite **working-tree files only** (the holdout path); reference
+  comparison. Ad logic that branches on `IsForcedHoldout` alone is always a divergence: normal holdout
+  users have `false` there and get the trial path, so the fix is to branch on `UserGroup`. A branch
+  that only logs or reports the fallback is fine. `evidence` entries cite **working-tree files only** (the holdout path); reference
   the tagged baseline in `reasoning` / `detail` as `pre-metica-integration:<path>:<line>`, never
   as an `evidence` entry (there is no working-tree line to confirm). A lead, not a proven
   defect — never FAIL. **PASS** when the holdout branch mirrors the baseline, or when no
@@ -304,7 +306,7 @@ ones grep gets wrong):
   `InvokeRepeating`, a coroutine timer) or a user/game-event-driven load with no is-showing
   guard — recommend gating it (`if (_isShowing) return;`, set on show, cleared in **both**
   `OnAdHidden` and `OnAdShowFailed`). **Exempt:** the canonical same-format backoff retry rooted
-  in `OnAdLoadFailed` (the integrator's monobehaviour shape emits one) — a load-fail retry for a
+  in `OnAdLoadFailed` (the integrator's codegen emits one) — a load-fail retry for a
   format means that format has no ad to show, so it cannot overlap its own show window;
   cross-format overlap (the retry firing while the *other* fullscreen format is showing) is
   accepted as unprovable noise, not flagged. **PASS** when every load path either runs outside
@@ -426,7 +428,41 @@ ones grep gets wrong):
 
 - `format_path_symmetry` — **behavioral, ADVISORY.** The full-screen formats (interstitial, rewarded) should be **structurally symmetric**: same load-failure retry shape, same already-loaded fast path, same auto-reload-on-hidden, same callback parity. An asymmetry not explained by format semantics (e.g. rewarded retries on load-fail but interstitial doesn't) is a **prime suspect** — surface it, citing the two divergent paths. A lead, not a proven defect.
 - `callbacks_fire_on_every_path` — **behavioral, FAIL-capable.** Every stored ad callback (`onLoad` / `onShow` / reward / …) must be invoked **exactly once on every terminal path**: the already-loaded fast path (a show requested when an ad is already ready must still fire the callback), load failure, show failure, and hidden-without-reward. FAIL a stored callback that is provably **parked and never fired** on a reachable path (the game's UI then waits forever → "looks slow"), or a **stale** callback that leaks into the next show. ADVISORY with `unresolved` when the control flow can't be fully traced. Cite the store site → the path with no invocation.
-- `init_callback_all_paths` — **behavioral, FAIL-capable.** The init-done callback (`OnInitialized`) must fire on **every** path through initialization, including early-return and empty/failed-config paths — games kick off their first loads inside it, so a skipped callback means no ads ever load. **Also** verify auction-affecting extra parameters are set **before** the init-done callback fires. FAIL an init path that returns without invoking the callback; ADVISORY if untraceable.
+- `init_callback_all_paths` — **behavioral, FAIL-capable.** The init-done callback (`OnInitialized`) must fire on **every** path through initialization, including early-return and empty/failed-config paths — games kick off their first loads inside it, so a skipped callback means no ads ever load. **Also** verify auction-affecting extra parameters are set **before the first load**; for the global one, `MeticaSdk.Ads.Max.SetExtraParameter`, see `max_accessor_after_init`. FAIL an init path that returns without invoking the callback; ADVISORY if untraceable.
+- `max_accessor_after_init` — **behavioral, FAIL-capable.** A `MeticaSdk.Ads.Max.*` call works only
+  once `MeticaSdk.Initialize` / `InitializeAsync` (the init with a `MeticaMediationInfo`) has been
+  called. Before that the call throws `IllegalStateException` on Android and does nothing on iOS
+  (`TrackEvent` drops the event on both). An analytics-only init does not count. The usual cause is a
+  MAX setting such as `MaxSdk.SetExtraParameter(` or `MaxSdk.SetMuted(` renamed in place, because MAX
+  code makes those calls before `MaxSdk.InitializeSdk()`. The recommended place for a setting is the
+  start of the init callback, before the first load. **FAIL** a call provably reachable before that
+  `Initialize` call; cite the call → the `Initialize` that comes later. **PASS** when every call runs
+  after it, or when there is none. **ADVISORY** when a call that returns a value (consent, CMP, country
+  code) can run before the init callback, because the value is not reliable yet; when a key MAX reads
+  only while it starts, such as `disable_b2b_ad_unit_ids`, is set after `Initialize`, because it has
+  no effect there; and, with `unresolved`, when the order can't be traced.
+  `MeticaSdk.Ads.SetHasUserConsent` / `SetDoNotSell` are not part of this rule: they work before
+  init and belong there (`privacy_before_init`).
+- `max_init_after_metica` — **behavioral, FAIL-capable** (project-wide). The MeticaSDK ads init starts
+  MAX itself. On the Metica route the game may call `MaxSdk.InitializeSdk()` at most once, and only in
+  the MeticaSDK init callback or later. That call is needed only for a format MeticaSDK does not have
+  (App Open): the MAX Unity plugin ignores its own calls until `MaxSdk.InitializeSdk()` has run.
+  Search `MaxSdk.InitializeSdk(` in the **whole project**, including Max wrapper files and scene
+  objects that never mention `MeticaSdk`. When MAX has already finished starting, MeticaSDK
+  does not set its user id on MAX, so ad revenue can no longer be matched to the user's group. When
+  MAX is still starting, the MeticaSDK init can wait forever and its callback never fires (seen on
+  iOS; Android waits the same way, without a time limit).
+  **FAIL** a call provably reachable on the Metica route before the init callback: ahead of
+  `MeticaSdk.Initialize`, after it without waiting for the callback, or from another file's startup
+  code. Cite the MAX call → the `Initialize` it races (≥2 evidence). **PASS** when the Metica route
+  has no such call, or one call in or after the callback. The baseline route (the false branch of
+  `MeticaAdService.UseMetica`) is exempt.
+  **ADVISORY** for a timeout fallback that starts MAX when the MeticaSDK init does not answer. Do not
+  tell the team to remove it; ask them to confirm that the timeout is long enough for a slow first
+  start and that the session stays on the MAX route when the MeticaSDK callback arrives late.
+  **ADVISORY** with `unresolved` when the order can't be traced. When the game code uses the AB
+  Assignment package, emit a single N/A PASS row: `ab_assignment_single_route` judges the MAX init there
+  with the same exceptions. When the package is installed but not used yet, judge this rule as usual.
 - `init_reentry_guarded` — **behavioral, FAIL-capable.** The code path that performs init +
   callback subscriptions (`MeticaAdsCallbacks.<Format>.On* +=`) must not be re-executable at
   runtime: each re-run re-subscribes every handler, and every subsequent callback then fires
@@ -442,9 +478,25 @@ ones grep gets wrong):
   the path is provably single-shot (e.g. a `DontDestroyOnLoad` singleton with a duplicate-destroy
   check, or a one-time bootstrap). **ADVISORY** with `unresolved` when reachability can't be
   traced. The integrator's template carries the `_initialized` guard, so a FAIL is hand-rolled.
-- `retry_ownership` — **behavioral.** If `disable_auto_retries` (or equivalent) is set, MAX won't retry, so the client must own load-failure retries: **FAIL** when auto-retry is disabled and no client retry path exists. **ADVISORY** for dead retry logic — a retry counter declared/reset but never incremented or read (a retry lost in a rewrite). Cite the disable call / the counter.
+- `retry_ownership` — **behavioral, FAIL-capable.** A failed interstitial or rewarded load must lead to
+  another load. For holdout users the SDK makes one MAX load per `Load<Format>` call and reports one
+  `OnAdLoadFailed`. Nothing loads again after that, so the format stays empty until game code calls
+  `Load<Format>`. (For trial users loading continues inside the SDK, so a test on a trial device does
+  not show the fault.) Follow `OnAdLoadFailed` of each used fullscreen format:
+  - **PASS** when it schedules a new load from the first failure on, or when another regular trigger
+    that needs no shown ad loads again during the session (a timer, each level end, a load when a show
+    finds no ad ready).
+  - **FAIL** when the only loads left after a failure are the one at app start and the ones in
+    `OnAdHidden` / `OnAdShowFailed`, which need an ad to show first. Also **FAIL** a retry that starts
+    only after several failures in a row: with no new load there is no second failure.
+  - **FAIL** when `disable_auto_retries` (or equivalent) is set, so MAX won't retry either, and no
+    client retry path exists.
+  - **ADVISORY** for dead retry logic — a retry counter declared/reset but never incremented or read (a
+    retry lost in a rewrite), and with `unresolved` when the triggers can't be traced.
+
+  Cite the `OnAdLoadFailed` handler (or the disable call / the counter) → the loads that remain.
 - `dead_code_signal` — **behavioral, ADVISORY.** A field or list carefully populated but **never read** (or a method never called) often marks a call lost in a rewrite — surface it and ask; do not assume it is safe to delete. Cite the populate site and note the absent read.
-- `sdk_calls_on_main_thread` — **behavioral, FAIL-capable.** Every `MeticaSdk` call — `Initialize`, `Load<Format>`, `Show<Format>`, `Create<Format>` — must run on the **Unity main thread**. The SDK captures the `SynchronizationContext` **at the call site** and marshals that format's callbacks back to it (read `Assets/MeticaSdk/Runtime/.../LoadCallbackProxy.cs` / `ShowCallbackProxy.cs` to confirm); a call issued from a background thread captures a null/non-Unity context, so the callback throws (`NullReferenceException` in the proxy) or runs off-main. **FAIL** a call provably reachable only from an off-main context — a CMP/consent callback (`OnConsentInfoUpdated` / a UMP `OnComplete`), an AppLovin/Amazon SDK callback, a `Task` / `ThreadPool` / `new Thread` body, or an `async` continuation after `ConfigureAwait(false)` — with no marshal to the main thread (a dispatcher / `UnityMainThreadDispatcher` / `SynchronizationContext.Post` / a flag read from `Update`). **ADVISORY** when the calling thread can't be proven. Cite the off-main entry → the unmarshaled SDK call. **`Initialize` specifically:** `MeticaSdk.Initialize` (and `InitializeAsync`) must be invoked on the Unity main thread because the SDK captures the `SynchronizationContext` **at the `Initialize` call site** and marshals the **init-completion** callback (`OnInitialized`) back to it — if `Initialize` runs from a consent/UMP callback (`OnConsentInfoUpdated` / a UMP `OnComplete`), a `Task` / `ThreadPool` body, or an `async` continuation after `ConfigureAwait(false)`, the init callback marshals to a wrong/null context and can run off-main or never fire (`NullReferenceException` in the proxy, or no ads / forced-holdout). In an `async` init flow, an `await` **before** the `InitializeAsync` call can silently move execution off the main thread depending on the awaited task's context — trace the method's continuations up to the init call, not just its entry point. **FAIL** when `Initialize` is provably reachable only from an off-main context with no marshal; **ADVISORY** when the calling thread can't be proven. **Consuming side:** game code must not read an SDK callback's payload or touch Unity objects from a background thread — flag any path where a callback's payload is consumed inside a `Task` / thread body without marshalling back to the main thread.
+- `sdk_calls_on_main_thread` — **behavioral, FAIL-capable.** Every `MeticaSdk` call — `Initialize`, `Load<Format>`, `Show<Format>`, `Create<Format>` — must run on the **Unity main thread**. The SDK captures the `SynchronizationContext` **at the call site** and marshals that format's callbacks back to it (read `Assets/MeticaSdk/Runtime/.../LoadCallbackProxy.cs` / `ShowCallbackProxy.cs` to confirm); a call issued from a background thread captures a null/non-Unity context, so the callback throws (`NullReferenceException` in the proxy) or runs off-main. **FAIL** a call provably reachable only from an off-main context — a CMP/consent callback (`OnConsentInfoUpdated` / a UMP `OnComplete`), an AppLovin/Amazon SDK callback, a `Task` / `ThreadPool` / `new Thread` body, or an `async` continuation after `ConfigureAwait(false)` — with no marshal to the main thread (a dispatcher / `UnityMainThreadDispatcher` / `SynchronizationContext.Post` / a continuation on `TaskScheduler.FromCurrentSynchronizationContext()` created on the main thread / a flag read from `Update`). **ADVISORY** when the calling thread can't be proven. Cite the off-main entry → the unmarshaled SDK call. **`Initialize` specifically:** `MeticaSdk.Initialize` (and `InitializeAsync`) must be invoked on the Unity main thread because the SDK captures the `SynchronizationContext` **at the `Initialize` call site** and marshals the **init-completion** callback (`OnInitialized`) back to it — if `Initialize` runs from a consent/UMP callback (`OnConsentInfoUpdated` / a UMP `OnComplete`), a `Task` / `ThreadPool` body, or an `async` continuation after `ConfigureAwait(false)`, the init callback marshals to a wrong/null context and can run off-main or never fire (`NullReferenceException` in the proxy, or no ads / forced-holdout). In an `async` init flow, an `await` **before** the `InitializeAsync` call can silently move execution off the main thread depending on the awaited task's context — trace the method's continuations up to the init call, not just its entry point. **FAIL** when `Initialize` is provably reachable only from an off-main context with no marshal; **ADVISORY** when the calling thread can't be proven. **Consuming side:** game code must not read an SDK callback's payload or touch Unity objects from a background thread — flag any path where a callback's payload is consumed inside a `Task` / thread body without marshalling back to the main thread.
 - `init_gated_on_cmp` — **behavioral, FAIL-capable.** When a **consent management platform (CMP)** is present in the project, `MeticaSdk.Initialize` (and the privacy setters preceding it) must run **only after the CMP resolves consent** — from the CMP's completion callback — never unconditionally from `Awake()` / `Start()` (or a static/plain-class bootstrap) ahead of it. Initializing before consent resolves ships a hardcoded/empty consent state to MeticaSDK and the AppLovin/MAX mediation underneath it, propagating wrong/empty consent to the ad networks — a compliance violation. **Detect the CMP** (grep, then Read to reject comment/string hits): Google UMP (`using GoogleMobileAds.Ump`, `ConsentInformation.Update` / `.CanRequestAds`, `ConsentForm.Load*` / `LoadAndShowConsentFormIfRequired`, an `OnConsentInfoUpdated` handler), AppLovin `MaxCmpService.*`, or a host-custom consent gate whose result flows into `SetHasUserConsent` / `SetDoNotSell`. Then judge ordering:
   - **FAIL** when a CMP is present **and** `MeticaSdk.Initialize` is provably reachable **before** the CMP's completion callback fires — e.g. auto-init from a `MonoBehaviour` `Start()` (a non-empty `__START_HOOK__`) or an unconditional bootstrap call while a CMP flow also runs, with no gate tying init to the CMP result. Cite the CMP call site → the un-gated `Initialize` (≥2 evidence).
   - **PASS** when init is provably **downstream of** the CMP completion callback (cite the CMP callback → the `Initialize` it reaches), or when **no CMP is detected** (single PASS row, `detail: "no CMP present — init gating N/A"`).
@@ -461,8 +513,18 @@ ones grep gets wrong):
   match. **FAIL** in any file that also references `MeticaSdk.` (Metica owns init, so the
   `MaxSdk.*` call is dead); **ADVISORY** in a pure-Max file (a side-by-side wrapper that may
   be intentionally kept). `detail` carries the suggested replacement.
+  **Exception:** a direct `MaxSdk.SetExtraParameter` before `MeticaSdk.Initialize` with a key MAX reads
+  only while it starts (such as `disable_b2b_ad_unit_ids`) is **ADVISORY**: the Metica form has no
+  effect on it, so ask the team to check on a device that the value is applied.
 - `max_api_unsupported` — for `kind=drop` rows (no Metica equivalent): same FAIL/ADVISORY
   model; `detail` advises removing the call or isolating it behind a Max-only path.
+- **App Open exemption** (both rules, on the Metica route): the one `MaxSdk.InitializeSdk()` that
+  `max_init_after_metica` accepts because it runs in or after the init callback, the App Open calls and
+  the `MaxSdkCallbacks.AppOpen.*` subscriptions that go with it. An App Open load that waits for
+  `MaxSdkCallbacks.OnSdkInitializedEvent` or `MaxSdk.IsInitialized()` after that call is **ADVISORY**:
+  the wait is not needed, the game can load App Open right after `MaxSdk.InitializeSdk()`.
+- **Timeout-fallback exemption** (both rules): MAX calls reachable only after a timeout fallback that
+  `max_init_after_metica` (or `ab_assignment_single_route`) reports as ADVISORY. Don't flag them again.
 - `MaxSdkUtils.*` (`kind=exempt`) is never flagged — stateless helpers, mix-safe.
 - **Switchable-coexistence exemption** (both rules): a Max call site reachable **only**
   under the false branch of a `MeticaAdService.UseMetica` switch (or the cosmetically
@@ -487,7 +549,7 @@ or **signature-changed** at or below that version:
 - `metica_deprecated_api` — **ADVISORY** (obsoleted symbols still compile — `[Obsolete]` is a
   warning, not an error, so `compiles_cleanly` does not catch them; this is the only check that
   does). Emit one row per match with `detail` carrying the suggested replacement from the map (seed:
-  `MeticaSmartFloors.IsSuccess` → `IsForcedHoldout` / `UserGroup`). This is the validator's
+  `MeticaSmartFloors.IsSuccess` → `!IsForcedHoldout`, or `UserGroup` where it chooses ad logic). This is the validator's
   post-upgrade confirmation that no stale obsoleted usage remains. Emit a single PASS row when
   there are no matches.
 
@@ -512,7 +574,7 @@ When the scan's `mode` is `unknown`, read the `SetAssignmentMode` argument and t
 - `ab_assignment_initialized` - `ABAssignment.Initialize(` is called once at app start (a `RuntimeInitializeOnLoadMethod`, or the first bootstrap) with the same app id and API key as `MeticaInitConfig`. **FAIL** when the package's API is used but `Initialize` is never called (events stay queued on the device), or when its app id differs from the one given to MeticaSDK.
 - `ab_assignment_decision_timing` - **behavioral, FAIL-capable**. The first read of `ABAssignment.Current`, the first `TagPlacement` and the first `ReportAdsInit` are reachable only from the game's ads start, after the Remote Config result was reported. **PASS** when the first read is rooted in the game's ads start (a user action, a later scene) or is reached only after the consent flow completes, even when that chain starts in a `RuntimeInitializeOnLoadMethod` and the consent step completes without a user action on later launches (rule 3 of the reference): the package then leaves at most that one session unassigned if Firebase answers late, which is its designed behaviour, so no explicit wait on the report is required. **FAIL** when one of them runs synchronously in startup code (`Awake` / `Start` of the first scene, a `RuntimeInitializeOnLoadMethod`, a static initializer) with no asynchronous step before it; **ADVISORY** when only another asynchronous step (a frame wait, an awaited Firebase init) separates it from startup, or when the entry point cannot be traced.
 - `ab_assignment_remote_config_reported` - **behavioral, FAIL-capable** (automatic mode). `ReportRemoteConfig` is reached on the three Remote Config outcomes - fetch failed (the fetch task faulted, was cancelled, or `LastFetchStatus` is not `Success`), activation failed (the activate task faulted or was cancelled) and success - the value is passed only when its source is the server, and no in-app default sets `metica_assignment`. Paths before the fetch starts (for example a failed Firebase dependency check) are outside this rule: the package records a timeout for them itself. **FAIL** when no `ReportRemoteConfig` call exists (no device is ever assigned), when a success path passes a value that is not from the server, or when `SetDefaultsAsync` data includes `metica_assignment`; **ADVISORY** when the fetch-failed or activation-failed outcome is unreported.
-- `ab_assignment_single_route` - **behavioral, FAIL-capable**. The MeticaSDK ads init (`MeticaSdk.Initialize` / `InitializeAsync`, the init that takes a `MeticaMediationInfo`) and the game's own MAX init sit on opposite branches of the decision (`RunMetica`, or a `MeticaAdService.UseMetica` switch assigned from it), in one build. An analytics-only init (`MeticaSdk.InitializeAnalytics`, or `MeticaSdk.Initialize` with a `null` `MeticaMediationInfo`) for every player before the decision is fine: it does not start MAX. **FAIL** when the MeticaSDK ads init is reachable without the decision, when `MaxSdk.InitializeSdk` is reachable on the Metica route, when the route is picked by a compile-time `#if`, or when the switch is never assigned from the decision.
+- `ab_assignment_single_route` - **behavioral, FAIL-capable**. The MeticaSDK ads init (`MeticaSdk.Initialize` / `InitializeAsync`, the init that takes a `MeticaMediationInfo`) and the game's own MAX init sit on opposite branches of the decision (`RunMetica`, or a `MeticaAdService.UseMetica` switch assigned from it), in one build. An analytics-only init (`MeticaSdk.InitializeAnalytics`, or `MeticaSdk.Initialize` with a `null` `MeticaMediationInfo`) for every player before the decision is fine: it does not start MAX. **FAIL** when the MeticaSDK ads init is reachable without the decision, when `MaxSdk.InitializeSdk` is reachable on the Metica route (two exceptions, the same as in `max_init_after_metica`: one call in or after the MeticaSDK init callback for App Open is fine, and a timeout fallback to MAX is **ADVISORY**), when the route is picked by a compile-time `#if`, or when the switch is never assigned from the decision.
 - `ab_assignment_user_id_known` - **behavioral, FAIL-capable**. Every user id reaching `MeticaInitConfig` or `MaxSdk.SetUserId` is one the package knows ("The user id rule"). List every `MeticaInitConfig(`, `MaxSdk.SetUserId(` and `MaxSdk.InitializeSdk(` in game code and studio wrappers, then run each check below and emit one FAIL row per check that fails:
   1. **MAX route id before init.** On the MAX route, a `MaxSdk.SetUserId` runs before `MaxSdk.InitializeSdk()` on every path. A call only in `OnSdkInitializedEvent`, after the init, or on the Metica route does not count. Fix: `MaxSdk.SetUserId(<id the Metica route gives MeticaInitConfig>)` in game code, on the line before the call that starts MAX (the call into the wrapper when a wrapper starts it). The Metica route needs no `MaxSdk.SetUserId`: MeticaSDK sets the MAX user id itself.
   2. **No null id on the Metica route.** A `null` / empty `MeticaInitConfig` user id FAILs unless `MeticaInitResponse.UserId` is reported back. A `null` id is not a valid setting under this rule, even though `user_id_not_test_value` passes it.

@@ -173,7 +173,7 @@ Found MeticaSDK <detected>; target is <target>. This is an upgrade, not a fresh 
 
 After a git snapshot I'll swap the package (clean-import the target) and migrate your
 integration code in place — the plan lists the exact deltas (e.g. SmartFloors.IsSuccess →
-IsForcedHoldout). New-optional capabilities (CMP flow, revenue-callback delivery mode) are
+!IsForcedHoldout). New-optional capabilities (CMP flow, revenue-callback delivery mode) are
 surfaced as suggestions for your existing code, not auto-applied (fresh codegen, when there's no
 existing integration to migrate, does apply the matched revenue-callback delivery mode).
 ```
@@ -534,7 +534,7 @@ Bake the chosen value into `MAX_MODE` before codegen. Skip the question when the
 **Tier 3 — the full plan.** Below the summary + inferences, include the complete detail:
 
 - Files to create (full relative paths + brief purpose).
-- Files to edit (full relative paths + which lines / what kind of edit). The list **must not include any file under `Assets/MaxSdk/`** and **must not include any dedicated Max-wrapper file** (e.g. `AdManager.cs`) — see the wrapper-scoping rule in Step 5.
+- Files to edit (full relative paths + which lines / what kind of edit). The list **must not include any file under `Assets/MaxSdk/`** and **must not include any dedicated Max-wrapper file** (e.g. `AdManager.cs`) — see the wrapper-scoping rule in Step 5 and its one exception, a `MaxSdk.InitializeSdk()` that starts MAX on the Metica route.
 - Dependencies to install (SDK version + form factor).
 - Hard constraints reflected in this plan: privacy calls (`SetHasUserConsent`, `SetDoNotSell`) precede `MeticaSdk.Initialize` and live in the same file (`MeticaAdService.cs`); init is called exactly once.
 - Code blocks for each **net-new** file. The agent generates files directly via Write; the reference shape is the single `scripts/templates/standalone/MeticaAdService.cs.tmpl` (Read at codegen time). Call-site rewrites are shown as one representative before/after per category per file plus a count — not the full inventory (expand on request).
@@ -598,7 +598,7 @@ bash "$PLUGIN_DIR/scripts/download-metica-sdk.sh" --project="$PROJECT" --version
 
 **(b) Migrate the existing integration code** per `references/metica-sdk-migration.md` (the `<DETECTED_SDK> → <TARGET_SDK>` section is the source of truth for which symbols changed). For each symbol the existing code uses:
 
-- **obsoleted** (e.g. `MeticaSmartFloors.IsSuccess` → `IsForcedHoldout` / `UserGroup`) and **signature-changed** rows → rewrite the call site with an anchor re-check (re-read the file immediately before editing; refuse if it changed on disk — same discipline as the Step 6.5 autofix loop). Edit existing files only; create no net-new files.
+- **obsoleted** (e.g. `MeticaSmartFloors.IsSuccess` → `!IsForcedHoldout`, negated because the meaning is inverted; surface a read that chooses ad logic, it needs `UserGroup`) and **signature-changed** rows → rewrite the call site with an anchor re-check (re-read the file immediately before editing; refuse if it changed on disk — same discipline as the Step 6.5 autofix loop). Edit existing files only; create no net-new files.
 - **new-optional** rows (CMP flow, `InitializeAnalytics`, `MeticaAds.RevenueCallbackDelivery`, `LevelPlay`) → **do not auto-apply** to existing hand-rolled code. Collect them as suggestions for the Step 7 report — especially `RevenueCallbackDelivery` (set before `MeticaSdk.Initialize`), the recommended ≥2.4.2 way to keep a fullscreen 3PA revenue forwarder from being lost on app-close-mid-ad; pick the mode per the delivery-mode rule in `references/3pa-forwarders.md`. (Fresh codegen applies it automatically via the `__REVENUE_DELIVERY__` token.)
 - **unchanged** / **behavior-changed** rows → no edit; note any behavior change (e.g. idempotent re-init) in the report if it affects the existing code.
 
@@ -610,7 +610,7 @@ The Max-callsite inventory and the wrapper classification were already produced 
 
 Propose rewrites that target the game's single `MeticaAdService` instance directly (no router). Introduce a `MeticaAdService _ads;` field constructed and `Initialize()`-d once in the game's bootstrap; replace each call site with `_ads.ShowInterstitial(…)` etc. **Under `MAX_MODE=replace` (the default), removing Max from the game's call sites is the whole point when MaxSDK is present**; under `MAX_MODE=switchable` the same rewrites keep each original call as the `else` branch behind `MeticaAdService.UseMetica` (see the switchable subsection below). Either way the "do not touch Max usage logic" rule is preserved by the wrapper-scoping rule below.
 
-**Wrapper-scoping rule (critical):** rewrite **only scene/game-logic files** that call `MaxSdk.*` **directly** — MonoBehaviours bound to scene objects, UI/gameplay scripts. **Do not replace a dedicated Max-wrapper file's structure** (e.g. `AdManager.cs` / `MaxHelper.cs`) whose primary purpose is wrapping MaxSDK behind a non-Max API. If a wrapper exists and the game routes through it, **leave the wrapper file untouched** (no structural rewrites, no per-call rewrites, no internal-API-knob substitutions — the file is read-only to the integrator) and rewrite the game's call sites to **bypass** it and call `MeticaAdService` directly. The orphaned wrapper is the game owner's to delete later — the integrator does not own that decision. To classify a hit's containing file, use the **flow-based wrapper test from Step 2 (Discovery)**: if the ad-unit id reaching `MaxSdk.*` comes from a field/const inside the class (its public API is non-Max), it's a **wrapper** — leave its structure untouched; if the public method's own parameter is forwarded straight into Max's ad-unit slot, or the file calls `MaxSdk.*` to drive its own UI/gameplay, it's **scene/game logic** — rewrite. This is a prose judgment the user approved in the Step 3 plan — when unsure, surface the file and ask.
+**Wrapper-scoping rule (critical):** rewrite **only scene/game-logic files** that call `MaxSdk.*` **directly** — MonoBehaviours bound to scene objects, UI/gameplay scripts. **Do not replace a dedicated Max-wrapper file's structure** (e.g. `AdManager.cs` / `MaxHelper.cs`) whose primary purpose is wrapping MaxSDK behind a non-Max API. If a wrapper exists and the game routes through it, **leave the wrapper file untouched** (no structural rewrites, no per-call rewrites, no internal-API-knob substitutions — the file is read-only to the integrator, with one exception the user must approve: removing, or in `switchable` mode moving or gating, a `MaxSdk.InitializeSdk()` that starts MAX on the Metica route) and rewrite the game's call sites to **bypass** it and call `MeticaAdService` directly. The orphaned wrapper is the game owner's to delete later — the integrator does not own that decision. To classify a hit's containing file, use the **flow-based wrapper test from Step 2 (Discovery)**: if the ad-unit id reaching `MaxSdk.*` comes from a field/const inside the class (its public API is non-Max), it's a **wrapper** — leave its structure untouched; if the public method's own parameter is forwarded straight into Max's ad-unit slot, or the file calls `MaxSdk.*` to drive its own UI/gameplay, it's **scene/game logic** — rewrite. This is a prose judgment the user approved in the Step 3 plan — when unsure, surface the file and ask.
 
 **`MaxSdkUtils.*` is exempt project-wide.** Stateless helper functions (`MaxSdkUtils.GetAdaptiveBannerHeight`, `MaxSdkUtils.IsTablet`, etc.) don't depend on `MaxSdk` being initialised and are mix-safe inside a Metica integration. Never rewritten, never dropped, never flagged.
 
@@ -656,6 +656,12 @@ var _ads = gameObject.AddComponent<MeticaAdService>();   // (static_class/plain_
 ```
 
 The exact construct/attach line differs by `$SHAPE`; the bootstrap above is the `monobehaviour` illustration. Step 7's shape-tailored wiring block is the source of truth for how the host constructs the class and (when a CMP is present) calls `Initialize(hasUserConsent, doNotSell)` from the consent callback.
+
+**MAX must not start on its own.** `MeticaSdk.Initialize` starts MAX. A `MaxSdk.InitializeSdk()` that runs earlier or at the same time, from any file, breaks this. When MAX has already finished starting, MeticaSDK does not set its user id on MAX. When MAX is still starting, the MeticaSDK init can wait forever (seen on iOS; Android waits the same way). Search the whole project for the call, including the dedicated Max-wrapper file that stays untouched and prefabs or scene objects that carry it. When a wrapper still starts MAX at app start in `replace` mode, list it in the Step 3 plan and ask the user to approve removing that one call or to disable the object. In `switchable` mode the Max route still needs the call. Ask the user to approve moving the wrapper's MAX start into the `else` branch of the bootstrap, where the switch is already set. Gate the call in place with `if (!MeticaAdService.UseMetica)` only when the switch is set before the wrapper's code runs. With AB Assignment or a remote-config value it is not: the wrapper would read the default `true`, and the Max route would never start MAX. A game that keeps App Open on MAX calls `MaxSdk.InitializeSdk()` once in its own App Open code, started from the init callback, and loads after it; the generated adapter itself stays free of `MaxSdk.` calls.
+
+**MAX settings made at startup (`MaxSdk.SetExtraParameter`, `MaxSdk.SetMuted` next to the Max bootstrap):** do not rename these in place. The game makes them before `MaxSdk.InitializeSdk()`, but the Metica form throws on Android until `MeticaSdk.Initialize` has been called. Move each one to the start of `OnInitialized` in `MeticaAdService`, before the first `Init<Format>` call. `SetHasUserConsent` / `SetDoNotSell` stay before `Initialize`.
+- **Rename in place** the `MeticaSdk.Ads.Max.*` calls that belong to a user action or to gameplay, and the ones that return a value: a mute toggle, `ShowMediationDebugger`, `ShowCmpForExistingUser`, `TrackEvent`, `IsMuted`, `HasUserConsent`, `HasSupportedCmp`. If one can run before init, guard it with a flag set in `OnInitialized`.
+- **Leave and report** a key MAX reads only while it starts, such as `disable_b2b_ad_unit_ids`. After init it has no effect, so keep the original call, list it in the Step 3 plan and in Step 7, and ask the team to check it on a device.
 
 **Method calls (receiver swap + casing/name remap per references/max-vs-metica-2.4.0-api.md):**
 
@@ -767,8 +773,8 @@ Then generate:
    | `__START_HOOK__` | `void Start() => Initialize();` | (empty) | (empty) |
    | `__FOCUS_HOOK__` | the canonical `private void OnApplicationFocus(bool hasFocus)` block (with `BannerOnFocus`/`MrecOnFocus` dispatch inside `// @fmt-begin:<fmt>` regions, identical to the pre-tokenisation template) | (empty) | (empty) |
    | `__STATIC__` | (empty) | `static ` | (empty) |
-   | `__INTERSTITIAL_LOAD_FAILED_BODY__` | docs-verbatim exp-backoff retry using `MonoBehaviour.Invoke` (see below) | log-only — let SDK retry internally (see below) | log-only — let SDK retry internally (see below) |
-   | `__REWARDED_LOAD_FAILED_BODY__` | docs-verbatim exp-backoff retry using `MonoBehaviour.Invoke` (see below) | log-only — let SDK retry internally (see below) | log-only — let SDK retry internally (see below) |
+   | `__INTERSTITIAL_LOAD_FAILED_BODY__` | docs-verbatim exp-backoff retry using `MonoBehaviour.Invoke` (see below) | the same backoff with `Task.Delay` (see below) | the same backoff with `Task.Delay` (see below) |
+   | `__REWARDED_LOAD_FAILED_BODY__` | docs-verbatim exp-backoff retry using `MonoBehaviour.Invoke` (see below) | the same backoff with `Task.Delay` (see below) | the same backoff with `Task.Delay` (see below) |
 
    **CMP override for `__START_HOOK__`:** the `__START_HOOK__` values above are the **no-CMP** defaults. When `CMP_PROVIDER != none` (Step 2.5 Signal 5), substitute `__START_HOOK__` with an **empty** hook for **every** shape (including `monobehaviour` — drop the `void Start() => Initialize();` auto-init), so init is deferred until consent resolves. Emit a one-line comment in its place, e.g. `// No auto-init: CMP (<CMP_PROVIDER>) gates consent — host calls Initialize(hasUserConsent, doNotSell) from the CMP callback (main thread). See Step 7.` The host then calls the consent-gated `Initialize(bool hasUserConsent, bool doNotSell)` overload (already in the template, carrying `__STATIC__`) with the resolved values. Do **not** move privacy or init into the auto-init hook in this case — deferring them until consent resolves is the whole point. Both `Initialize` overloads are emitted regardless of CMP/shape; the parameterless one delegates to the two-arg one, so there is still exactly one `MeticaSdk.Initialize(` call site (`init_count` stays green) and privacy stays same-file before init (`privacy_before_init` stays green). The CMP callback frequently fires **off** the Unity main thread (UMP especially), so the Step 7 wiring marshals the `Initialize(...)` call to the main thread — consistent with the validator's `sdk_calls_on_main_thread` rule.
 
@@ -802,15 +808,20 @@ Then generate:
 
      Same shape for the rewarded variant — substitute `_rewardedRetry` and `LoadRewarded`.
 
-   - **Under `static_class` / `plain_class`**, emit a log-only body — no app-side retry call:
+   - **Under `static_class` / `plain_class`**, `Invoke` is unavailable, so emit the same backoff with `Task.Delay`:
 
      ```csharp
-             Debug.LogWarning($"[Metica] interstitial load failed: {error.message} — MeticaSDK auto-retry handles re-loading.");
+             _interstitialRetry++;
+             double delay = System.Math.Pow(2, System.Math.Min(6, _interstitialRetry));
+             Debug.LogWarning($"[Metica] interstitial load failed: {error.message}, retrying in {delay}s");
+             // The callback runs on the Unity main thread, so the next load does too.
+             System.Threading.Tasks.Task.Delay(System.TimeSpan.FromSeconds(delay)).ContinueWith(
+                 _ => LoadInterstitial(), System.Threading.Tasks.TaskScheduler.FromCurrentSynchronizationContext());
      ```
 
-     Same shape for the rewarded variant — substitute the format name in the log message.
+     Same shape for the rewarded variant — substitute `_rewardedRetry`, `LoadRewarded` and the format name in the log message.
 
-     Under these shapes the `_interstitialRetry` / `_rewardedRetry` field is unused (only written in `OnLoadSuccess`, never read). That's a CS0414 *warning*, not an error — the code still compiles. The retry-counter field stays in the template so the MonoBehaviour shape can reset it; if the user later wants an app-side retry on non-MonoBehaviour shapes, they can add the deferred-call invocation themselves.
+   Never emit a log-only body: for holdout users the SDK does not load again after `OnAdLoadFailed`, so the format would stay empty for the rest of the session.
 
    **(b) `@fmt-region` drop** — **after** shape substitution (the MonoBehaviour `__FOCUS_HOOK__` value carries its own `@fmt-begin:banner` / `@fmt-end:banner` / `@fmt-begin:mrec` / `@fmt-end:mrec` markers, which the drop pass needs to evaluate against `$FORMATS`): **drop the `// @fmt-begin:<fmt>`…`// @fmt-end:<fmt>` region for every format NOT in `$FORMATS`**.
 
@@ -820,7 +831,7 @@ Then generate:
 
    **`__REVENUE_DELIVERY__` (revenue-callback delivery mode)** — the single place the delivery mode is set, filled here at render time (the later "3PA revenue forwarders" pass doesn't touch it). Always fill it when the effective SDK (`$TARGET_SDK`) is **≥ 2.4.2** with `MeticaAds.RevenueCallbackDelivery = CallbackDelivery.<Mode>;` where `<Mode>` is chosen by the delivery-mode rule in `references/3pa-forwarders.md` (the source of truth, including how to detect `MaxSdk.InvokeEventsOnUnityMainThread` and its spellings). Otherwise (`$TARGET_SDK < 2.4.2`, API absent) **delete the whole token line** and recommend upgrading in Step 7. `MeticaAds` / `CallbackDelivery` resolve under the existing `using Metica.Ads;`.
 
-   **(d) Compile guarantee** — every shape compiles out of the box. The two retry bodies above are the only place `MonoBehaviour`-specific API (`Invoke(string, float)`) shows up, and the `__INTERSTITIAL_LOAD_FAILED_BODY__` / `__REWARDED_LOAD_FAILED_BODY__` substitution keeps `Invoke` strictly inside the `monobehaviour` branch. When `__REVENUE_DELIVERY__` is filled, its `MeticaAds` / `CallbackDelivery` symbols resolve under the already-imported `using Metica.Ads;` (no new `using`), and the API exists because the `__REVENUE_DELIVERY__` rule only fills it on `$TARGET_SDK ≥ 2.4.2`. Under `static_class` / `plain_class`, the SDK's built-in load-failure retry handles re-loading; the Step 7 walkthrough explains how to wire an app-side retry from the host's main loop if the team wants an additional safety net.
+   **(d) Compile guarantee** — every shape compiles out of the box. The two retry bodies above are the only place `MonoBehaviour`-specific API (`Invoke(string, float)`) shows up, and the `__INTERSTITIAL_LOAD_FAILED_BODY__` / `__REWARDED_LOAD_FAILED_BODY__` substitution keeps `Invoke` strictly inside the `monobehaviour` branch. When `__REVENUE_DELIVERY__` is filled, its `MeticaAds` / `CallbackDelivery` symbols resolve under the already-imported `using Metica.Ads;` (no new `using`), and the API exists because the `__REVENUE_DELIVERY__` rule only fills it on `$TARGET_SDK ≥ 2.4.2`. Under `static_class` / `plain_class` the retry body uses fully qualified `System.Threading.Tasks` names, so it needs no new `using` either.
 
    The result is a single class that sets privacy + `MeticaSdk.SetLogEnabled(true)` (both **before** `MeticaSdk.Initialize`, same file) and calls `MeticaSdk.Initialize(config, <mediation>, OnInitialized)` with the **named `OnInitialized` method** (not a lambda) that logs `SmartFloors` and wires up each used format; it exposes `LoadInterstitial`/`ShowInterstitial`, `LoadRewarded`/`ShowRewarded`, `ShowBanner`/`HideBanner`, `ShowMrec`/`HideMrec` — these (and `Initialize` — same for the `InitializeAsync` form, where an `await` before the call can also move execution off-main) must be **called on the Unity main thread** (the SDK captures the `SynchronizationContext` at the call site); when rewriting call sites that fire from a CMP/consent or other off-main callback, marshal them to the main thread. Reuse the **game's existing Max ad unit IDs** for the format `adUnitId`s (per the migration guide they pass through unchanged). **File layout:** by default write one `$ADAPTER_FOLDER/MeticaAdService.cs`; for a larger project you may split each `@fmt` region into a `$ADAPTER_FOLDER/MeticaAdService.<Format>.cs` `partial class MeticaAdService` to match the game's conventions (the validator is content-based and passes either way).
 
@@ -881,7 +892,7 @@ CMP_PROVIDER="<resolved cmp provider>"        # google-ump | max-cmp | custom | 
 
 **File to generate** (under `$ADAPTER_FOLDER`):
 
-1. **`MeticaAdService.cs`** — render `$PLUGIN_DIR/scripts/templates/standalone/MeticaAdService.cs.tmpl`: apply the namespace transform (rule above), substitute the **shape tokens** per `$SHAPE` (same per-shape table as the Max-present codegen above — `__CLASS_HEADER__` / `__START_HOOK__` / `__FOCUS_HOOK__` / `__STATIC__` / `__INTERSTITIAL_LOAD_FAILED_BODY__` / `__REWARDED_LOAD_FAILED_BODY__`, **including the CMP override that empties `__START_HOOK__` for every shape when `CMP_PROVIDER != none`**), then **drop the `// @fmt-begin:<fmt>`…`// @fmt-end:<fmt>` region for every format NOT in `$FORMATS`** (after shape substitution, since the MonoBehaviour `__FOCUS_HOOK__` value carries its own `@fmt` markers), substitute `<API_KEY_ESCAPED>` / `<APP_ID_ESCAPED>` (escaped as above) and `<USER_ID_EXPR>` (verbatim), substitute `__REVENUE_DELIVERY__` per its render rule above (no MaxSDK → `CallbackDelivery.NativeThread` when `$TARGET_SDK ≥ 2.4.2`, else delete the token line), delete the `__MAX_SWITCH__` token line (no MaxSDK — nothing to switch to), and — with no MaxSDK present — set the mediation arg to `null`. Every shape compiles out of the box (the `Invoke(...)` retry call is scoped strictly to the `monobehaviour` branch via the `__INTERSTITIAL_LOAD_FAILED_BODY__` / `__REWARDED_LOAD_FAILED_BODY__` substitution). The result mirrors the docs.metica.com example under `monobehaviour`: with no CMP, `Start()` auto-inits by calling an idempotent `Initialize()` that delegates to `Initialize(true, false)`; with a CMP, `__START_HOOK__` is empty and the host calls `Initialize(bool hasUserConsent, bool doNotSell)` from its consent callback. Either way the consent-gated overload sets privacy + `MeticaSdk.SetLogEnabled(true)` (**before** `MeticaSdk.Initialize`, same file) and runs `MeticaSdk.Initialize(config, null, OnInitialized)` with a **named `OnInitialized(MeticaInitResponse)` method (not a lambda)** that logs `SmartFloors` group / forced-holdout / userId and wires up each used format's region (subscribe callbacks + initial load). It exposes game-facing delegators per format: `LoadInterstitial()`/`ShowInterstitial(placement, customData)`, `LoadRewarded()`/`ShowRewarded(...)`, `ShowBanner()`/`HideBanner()`, `ShowMrec()`/`HideMrec()`. Per-format retry/refresh shape: interstitial + rewarded carry `IsReady`-guarded `Show`, auto-reload on `OnAdHidden`, and `OnAdShowFailed`-recovery; under **`monobehaviour`** they additionally carry docs-verbatim exponential-backoff retry on `OnAdLoadFailed` (`Math.Pow(2, Math.Min(6, attempt))`), while under **`static_class` / `plain_class`** the load-failure handlers are log-only and MeticaSDK's built-in retry handles re-loading (Step 7's walkthrough shows how to add an app-side retry from a host scheduler if desired). Banner + MRec carry `OnApplicationFocus` pause/resume + an `_…Showing` flag under `monobehaviour`, and no app-side focus dispatch under `static_class` / `plain_class` (the host wires its own focus handler and calls `MeticaAdService.BannerOnFocus(...)` / `MrecOnFocus(...)`, both `public` for that purpose); no app-side retry under any shape. Reference shape (the actual template lives at `scripts/templates/standalone/MeticaAdService.cs.tmpl`):
+1. **`MeticaAdService.cs`** — render `$PLUGIN_DIR/scripts/templates/standalone/MeticaAdService.cs.tmpl`: apply the namespace transform (rule above), substitute the **shape tokens** per `$SHAPE` (same per-shape table as the Max-present codegen above — `__CLASS_HEADER__` / `__START_HOOK__` / `__FOCUS_HOOK__` / `__STATIC__` / `__INTERSTITIAL_LOAD_FAILED_BODY__` / `__REWARDED_LOAD_FAILED_BODY__`, **including the CMP override that empties `__START_HOOK__` for every shape when `CMP_PROVIDER != none`**), then **drop the `// @fmt-begin:<fmt>`…`// @fmt-end:<fmt>` region for every format NOT in `$FORMATS`** (after shape substitution, since the MonoBehaviour `__FOCUS_HOOK__` value carries its own `@fmt` markers), substitute `<API_KEY_ESCAPED>` / `<APP_ID_ESCAPED>` (escaped as above) and `<USER_ID_EXPR>` (verbatim), substitute `__REVENUE_DELIVERY__` per its render rule above (no MaxSDK → `CallbackDelivery.NativeThread` when `$TARGET_SDK ≥ 2.4.2`, else delete the token line), delete the `__MAX_SWITCH__` token line (no MaxSDK — nothing to switch to), and — with no MaxSDK present — set the mediation arg to `null`. Every shape compiles out of the box (the `Invoke(...)` retry call is scoped strictly to the `monobehaviour` branch via the `__INTERSTITIAL_LOAD_FAILED_BODY__` / `__REWARDED_LOAD_FAILED_BODY__` substitution). The result mirrors the docs.metica.com example under `monobehaviour`: with no CMP, `Start()` auto-inits by calling an idempotent `Initialize()` that delegates to `Initialize(true, false)`; with a CMP, `__START_HOOK__` is empty and the host calls `Initialize(bool hasUserConsent, bool doNotSell)` from its consent callback. Either way the consent-gated overload sets privacy + `MeticaSdk.SetLogEnabled(true)` (**before** `MeticaSdk.Initialize`, same file) and runs `MeticaSdk.Initialize(config, null, OnInitialized)` with a **named `OnInitialized(MeticaInitResponse)` method (not a lambda)** that logs `SmartFloors` group / forced-holdout / userId and wires up each used format's region (subscribe callbacks + initial load). It exposes game-facing delegators per format: `LoadInterstitial()`/`ShowInterstitial(placement, customData)`, `LoadRewarded()`/`ShowRewarded(...)`, `ShowBanner()`/`HideBanner()`, `ShowMrec()`/`HideMrec()`. Per-format retry/refresh shape: interstitial + rewarded carry `IsReady`-guarded `Show`, auto-reload on `OnAdHidden`, and `OnAdShowFailed`-recovery; under every shape they additionally carry exponential-backoff retry on `OnAdLoadFailed` (`Math.Pow(2, Math.Min(6, attempt))`), scheduled with `Invoke` under **`monobehaviour`** and with `Task.Delay` under **`static_class` / `plain_class`**. Banner + MRec carry `OnApplicationFocus` pause/resume + an `_…Showing` flag under `monobehaviour`, and no app-side focus dispatch under `static_class` / `plain_class` (the host wires its own focus handler and calls `MeticaAdService.BannerOnFocus(...)` / `MrecOnFocus(...)`, both `public` for that purpose); no app-side retry under any shape. Reference shape (the actual template lives at `scripts/templates/standalone/MeticaAdService.cs.tmpl`):
 
    ```csharp
    namespace <NAMESPACE> {                         // omit wrapper per the namespace rule
@@ -968,15 +979,17 @@ Run the loop on `status: FAIL`, **max 3 iterations**:
 | `interstitial_setter_after_create` / `rewarded_setter_after_create` | autofix \| surface | Same as the banner/MRec setter rule: reorder when setter + `Create*`/load are in one method, else surface. |
 | `callbacks_fire_on_every_path` | surface | A parked/stale callback is a control-flow bug, not a line edit — surface the store site + the path with no invocation and stop. |
 | `init_callback_all_paths` | surface | An init path that skips `OnInitialized` (early-return / empty-config) is a logic fix — surface the path and stop. The integrator's own codegen always invokes the callback, so a FAIL is hand-rolled. |
+| `max_accessor_after_init` | autofix \| surface | A `MeticaSdk.Ads.Max.*` call runs before `MeticaSdk.Initialize` has been called. **autofix** a startup setting (`SetExtraParameter`, `SetMuted`) by moving it to the start of the init callback, before the first load. **surface** every other call and a key MAX reads only while it starts: the call's `file:line` → the `Initialize` that comes later, and stop. |
+| `max_init_after_metica` | surface | MAX is started on the Metica route before the MeticaSDK init callback, possibly from another file. Which start to remove or move is a control-flow decision — surface the `MaxSdk.InitializeSdk` `file:line` → the `MeticaSdk.Initialize` it races, and stop. |
 | `init_gated_on_cmp` | surface | A CMP is present but `MeticaSdk.Initialize` runs before consent resolves — deferring init to the CMP completion callback is a control-flow fix, not a line edit. Surface the CMP call site + the un-gated `Initialize`, and stop. The integrator's own codegen emits an empty `__START_HOOK__` when a CMP is detected, so a FAIL is hand-rolled or a mis-wired host callback. |
-| `retry_ownership` | surface | Auto-retry disabled with no client retry path — surface the `disable_auto_retries` site and the missing retry, and stop. |
+| `retry_ownership` | surface | No load follows a failed interstitial/rewarded load. How the game should load again is game logic, not a line edit — surface the `OnAdLoadFailed` handler (or the `disable_auto_retries` site) `file:line` and the missing retry, and stop. The integrator's own codegen retries under every shape, so a FAIL is hand-rolled. |
 | `sdk_calls_on_main_thread` | surface | An ad call issued off the Unity main thread (e.g. from a CMP/consent callback) needs marshaling to the main thread — a control-flow fix, not a line edit. Surface the off-main call site and stop. The integrator's own codegen drives all ad calls from `MonoBehaviour` lifecycle / main-thread paths, so a FAIL is hand-rolled. |
 | `init_reentry_guarded` | autofix | The init/subscription path can re-run at runtime with no re-entry guard, double-subscribing every handler. Add the template's idempotency guard to the init method: declare a `private bool _initialized;` field and insert `if (_initialized) return; _initialized = true;` at the top of the method containing the `MeticaAdsCallbacks.* +=` subscriptions (anchor re-check as usual). |
 | `ab_assignment_*` | surface | An AB Assignment wiring rule (`references/ab-assignment.md`). The `ab-assignment` skill owns that wiring, so make no edit: list the rows in Step 7 under "AB Assignment" and tell the user to run the skill. These rows alone do not trigger the rollback hint, because the MeticaSDK integration this run produced is unaffected. |
 
 `*_show_ready_guard`, `*_show_after_init`, `*_load_after_init`, `load_dedup_flag_wedge`, `format_path_symmetry`, `holdout_matches_baseline`, `dead_code_signal`, `metica_deprecated_api`, and `revenue_callback_subscribed` are `ADVISORY`, and `compiles_cleanly` is `WARN` when the compile is skipped (no Unity located / `METICA_SKIP_COMPILE=1`) or could not complete — none of these are `FAIL`, so they take no action and never affect status.
 
-`metica_deprecated_api` (leftover use of an obsoleted/signature-changed Metica symbol after an upgrade) is advisory because obsolete symbols still compile. During an upgrade the integrator already migrates these in **Step 5(b)** — autofix direct renames (e.g. `IsSuccess` → `IsForcedHoldout`), surface semantic signature changes. A `metica_deprecated_api` ADVISORY still present after the loop is a symbol the migration deliberately left (a signature change needing judgment, or out of the upgrade's scope) — clean up a direct rename in place with an anchor re-check, otherwise surface it in Step 7 with the replacement from the migration map.
+`metica_deprecated_api` (leftover use of an obsoleted/signature-changed Metica symbol after an upgrade) is advisory because obsolete symbols still compile. During an upgrade the integrator already migrates these in **Step 5(b)** — autofix the replacements the migration map spells out (e.g. `IsSuccess` → `!IsForcedHoldout`), surface semantic signature changes and any `IsSuccess` read that chooses ad logic (it needs `UserGroup`). A `metica_deprecated_api` ADVISORY still present after the loop is a symbol the migration deliberately left (a signature change needing judgment, or out of the upgrade's scope) — clean up a direct rename in place with an anchor re-check, otherwise surface it in Step 7 with the replacement from the migration map.
 
 2. **Anchor re-check before every autofix edit:** re-read the target file and confirm the line the validator reported still matches. On mismatch (file changed on disk / open in an editor), **do not retry the write** — surface the suggested patch + `file:line` for manual application and log the refusal. Surface, never retry.
 
@@ -1020,7 +1033,7 @@ Lead the summary with the upgrade outcome:
 Upgraded MeticaSDK <DETECTED_SDK> → <TARGET_SDK>.
   Package: clean-swapped and imported (or: placed in Assets/ — import in Unity, then re-run validation).
   Code migrations applied (see .metica-integration.log):
-  - <file>:<line>  MeticaSmartFloors.IsSuccess → IsForcedHoldout
+  - <file>:<line>  MeticaSmartFloors.IsSuccess → !IsForcedHoldout
   Resolved by this upgrade:
   - MET-11632 (IL2CPP + managed stripping → forced HOLDOUT) is fixed at ≥2.4.2; the
     compat-checker managed_stripping WARN no longer applies.
@@ -1041,8 +1054,9 @@ When Step 5 removed `MaxSdk.*` calls that have **no** Metica equivalent (rows in
 ```
 Dropped (no MeticaSdk equivalent in <target_sdk>):
 - <file>:<line>  MaxSdk.LoadAppOpenAd("appopen_main")
-    → App Open Ads not supported. Either remove the feature or keep
-      a separate Max-only init path for it.
+    → App Open Ads not supported. Either remove the feature or keep it
+      on MAX: once init is done, call MaxSdk.InitializeSdk() once from
+      your App Open code, then load.
 - <file>:<line>  MaxSdk.SetSegmentCollection(segs)
     → MaxSegmentCollection has no Metica equivalent. Targeting via MAX
       segments has no MeticaSdk equivalent; consider using MeticaSdk's
@@ -1092,15 +1106,10 @@ hasFocus) from your own OnApplicationFocus handler somewhere in your
 game (typically a persistent MonoBehaviour, or wherever your app
 already handles Unity application-focus events).
 
-Load-failure retry: under static_class, MeticaAdService relies on
-MeticaSDK's built-in exp-backoff retry — OnInterstitialLoadFailed /
-OnRewardedLoadFailed log the failure and do not schedule an app-side
-retry (MonoBehaviour.Invoke is unavailable here). If you want an
-additional app-side safety net, add a deferred-call into those two
-handlers from your own scheduler (a coroutine runner, a System.Timers.
-Timer, a Task.Delay continuation marshalled to the main thread, etc.).
-The MeticaAdService.cs file is yours after generation — extend those
-two log-only bodies if you need belt-and-braces retry.
+Load-failure retry: OnInterstitialLoadFailed / OnRewardedLoadFailed load
+again after 2, 4, 8 … up to 64 seconds. Keep that retry: for holdout
+users MeticaSDK does not load again after a failed load. Call
+Initialize() on the Unity main thread, so the retry runs there too.
 ```
 
 **When `SHAPE=plain_class`:**
@@ -1126,13 +1135,10 @@ your own OnApplicationFocus handler (typically a persistent
 MonoBehaviour or wherever your app handles Unity application-focus
 events).
 
-Load-failure retry: under plain_class, MeticaAdService relies on
-MeticaSDK's built-in exp-backoff retry — OnInterstitialLoadFailed /
-OnRewardedLoadFailed log the failure and do not schedule an app-side
-retry (MonoBehaviour.Invoke is unavailable here). If you want an
-additional app-side safety net, extend those two handlers with a
-deferred-call from your project's scheduler (a coroutine runner /
-System.Timers.Timer / Task.Delay marshalled to the main thread).
+Load-failure retry: OnInterstitialLoadFailed / OnRewardedLoadFailed load
+again after 2, 4, 8 … up to 64 seconds. Keep that retry: for holdout
+users MeticaSDK does not load again after a failed load. Call
+Initialize() on the Unity main thread, so the retry runs there too.
 ```
 
 The walkthrough emits exactly one block matching `$SHAPE`; the other two are omitted.
@@ -1207,15 +1213,15 @@ When validator returned **PASS**, the credential checks passed too — no extra 
 When **MaxSDK was present**, the report must also include:
 
 1. **Max-callsite outcome** — the integration mode (`replace` or `switchable`) and the files rewritten to call `MeticaAdService` directly (or, if the user declined, the inventory as an action checklist). Under `switchable`, also state where the switch lives (`MeticaAdService.UseMetica`, default `true`) and that it is set once at startup — flipping mid-session requires a restart.
-2. **Orphaned Max** — if a dedicated Max-wrapper file (e.g. `AdManager.cs`) was left untouched per the wrapper-scoping rule, note that it is now unused by the rewritten call sites and is the user's to delete when ready. Also note that `Assets/MaxSdk/` and the AppLovin dependency can be removed once they confirm the swap works (the integrator does not remove them).
+2. **Orphaned Max** — if a dedicated Max-wrapper file (e.g. `AdManager.cs`) was left untouched per the wrapper-scoping rule, note that it is now unused by the rewritten call sites and is the user's to delete when ready. If it still calls `MaxSdk.InitializeSdk()`, say so first: that call must not run on the Metica route (`max_init_after_metica`). Also note that `Assets/MaxSdk/` and the AppLovin dependency can be removed once they confirm the swap works (the integrator does not remove them).
 3. **Wrapper `MaxSdkCallbacks` subscription sites** — the wrapper-scoping rule leaves wrapper files read-only, including their `MaxSdkCallbacks.<Format>.On*Event +=` subscriptions. Those subscriptions stay live: when MeticaSDK runs MAX under the hood (`MeticaMediationInfo(MAX, …)`), the underlying `AppLovinSdk` instance fires events on every loaded ad, **including Metica-driven loads under a trial-routed user**, so each wrapper subscription's handler fires too. List every site found during Step 2 discovery (one bullet per `MaxSdkCallbacks.*Event +=` match in a wrapper file). Then add this guidance verbatim:
 
    ```
    Effect if your code keeps the wrapper reachable alongside MeticaAdService:
      • Analytics in the wrapper's handlers run TWICE (once via the wrapper,
        once via Metica's per-format handlers).
-     • Custom retry loops in the wrapper compete with MeticaSDK's built-in
-       exp-backoff retry.
+     • Custom retry loops in the wrapper compete with MeticaAdService's own
+       retry.
      • State flags (`_isLoading` / `_lastShownAt`) become stale relative to
        MeticaSDK's actual ad lifecycle.
 
@@ -1305,7 +1311,7 @@ Then append `RUN COMPLETE` to the checkpoint log and recommend (one line) adding
 
 ## Hard rules
 
-- Never modify any file under `Assets/MaxSdk/`. When MaxSDK is present, rewrite only the game's direct `MaxSdk.*` call sites (scene/game logic) — never a dedicated Max-wrapper file (see the wrapper-scoping rule in Step 5).
+- Never modify any file under `Assets/MaxSdk/`. When MaxSDK is present, rewrite only the game's direct `MaxSdk.*` call sites (scene/game logic) — never a dedicated Max-wrapper file, except for the approved `MaxSdk.InitializeSdk()` edit (see the wrapper-scoping rule in Step 5).
 - The generated design is the single standalone `MeticaAdService` MonoBehaviour (per-format `@fmt` regions) — the integrator does not generate a cohort/rollout router or rollout-binding code. The user-chosen `MAX_MODE=switchable` gate (`MeticaAdService.UseMetica` + gated call sites) is a supported mode, not a router. If the user wants gradual rollout, point them to the Step 7 cohort-gating recipe (under switchable the recipe drives the switch; otherwise they gate the rewritten call sites behind their own remote-config flag). When the AB Assignment package is installed, that package is the gate: the integrator keeps the Max path for it and the `ab-assignment` skill connects it to the switch.
 - Privacy calls (`SetHasUserConsent`, `SetDoNotSell`) **must** precede `MeticaSdk.Initialize` and live in the **same file** (the `MeticaAdService` orchestrator).
 - Reuse the existing Max ad unit IDs for MeticaSDK (per migration guide).
