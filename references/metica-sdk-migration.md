@@ -34,6 +34,23 @@ When verifying a verdict that turns on SDK behavior, read the vendored SDK sourc
 
 ---
 
+## 2.46.0 → 2.46.1
+
+Source-of-truth diff: `metica-unity` `v2.46.0 → v2.46.1` (Android and iOS native `2.6.2`), plus the [2.46.1 release notes](https://github.com/meticalabs/metica-unity-package/releases/tag/v2.46.1).
+Additive at the Unity API surface: no symbol is obsoleted or changes signature.
+
+| Symbol | Class | Question / detail | Migration action |
+|--------|-------|-------------------|------------------|
+| `MeticaSdk.Ads.ShowInterstitial` / `ShowRewarded` overloads with `MeticaShowListener` | new-optional | Callbacks for that show only, called after the matching global event. | Use as needed; the overloads without a listener are unchanged. |
+| `MeticaSdk.Ads.GetNextInterstitialAd` / `GetNextRewardedAd` | new-optional | The ad the next show call would display, or null when none is ready. `GetNextRewardedAd` can return an interstitial (`adFormat` is `INTER`) for Metica-optimized users. | Use as needed. |
+| Show callbacks with missing ad details | behavior-changed | `OnAdHidden`, `OnAdShowFailed`, `OnAdShowSuccess`, `OnAdClicked`, `OnAdRewarded` and `OnAdRevenuePaid` are always delivered. When the ad details did not reach Unity the ad is empty (`adUnitId` and `adFormat` are `""`) and a revenue callback has a null `revenue`. | Check handlers that read `ad.revenue` or `ad.adUnitId` without a null or empty check. |
+| Show call that fails before the native SDK | behavior-changed | Raises `OnAdShowFailed` after the show call returns instead of throwing. On Android this covers a show before the SDK is initialized. | Move recovery logic from a `try` / `catch` around the show call to `OnAdShowFailed`. |
+| Show with a null ad unit id (iOS) | behavior-changed | Raises `OnAdShowFailed`. Previously nothing was raised. | None. |
+| Late reward, revenue and click events | behavior-changed | iOS delivers events the mediator reports after the ad closed. A reward or revenue event that arrives after the next ad from the same ad unit is showing goes to the show it belongs to. | Do not treat `OnAdHidden` as the last callback of a show. |
+| Fullscreen show (Metica-optimized users) | behavior-changed | Always displays the highest value ad that is ready. | None. |
+
+---
+
 ## 2.45.x → 2.46.0
 
 Source-of-truth diff: `metica-unity` `v2.45.5 → v2.46.0` (Android and iOS native `2.6.0`), plus the [2.46.0 release notes](https://github.com/meticalabs/metica-unity-package/releases/tag/v2.46.0).
@@ -43,7 +60,7 @@ Additive at the Unity API surface: no symbol is obsoleted or changes signature.
 |--------|-------|-------------------|------------------|
 | `MeticaAd.dspName` | new-optional | Name of the demand-side platform that won the ad. MAX sets it for ads served through AppLovin Exchange. | Read as needed; no existing reads break. |
 | `MeticaAdNetworkResponse.credentials` | new-optional | The network's own ad unit credentials, as MAX reports them in `NetworkResponseInfo.Credentials`. | Read as needed; no existing reads break. |
-| `MeticaAdNetworkResponse.mediatedNetworkErrorCode` / `mediatedNetworkErrorMessage` / `adLoadFailureInfo` / `errorLatencyMillis`, and `MeticaAdError.mediatedNetworkErrorCode` / `mediatedNetworkErrorMessage` | new-optional | Why a network failed in the waterfall. | Read as needed for diagnostics; no existing reads break. |
+| `MeticaAdNetworkResponse.mediatedNetworkErrorCode` / `mediatedNetworkErrorMessage` / `adLoadFailureInfo` / `errorLatencyMillis` | new-optional | Why a network failed in the waterfall. | Read as needed for diagnostics; no existing reads break. |
 | Banner position (Android) | behavior-changed | Banners are centred inside the safe area and re-positioned when the device rotates. | Confirm any UI laid out around the banner still fits; no code edit. |
 | Banner destroy then create (Android) | behavior-changed | A banner that is destroyed and created again in quick succession stays visible. | None. |
 | `MeticaSdk.Ads.SetBannerWidth` (Android) | behavior-changed | A call with the width that is already applied no longer reloads the banner. | None. |

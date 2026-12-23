@@ -5,9 +5,25 @@
 schema: "metica-versions/1.0.0"
 
 # The version selected when no explicit --version is passed.
-latest: "2.46.0"
+latest: "2.46.1"
 
 versions:
+  # 2.46.1 keeps the 2.46.0 minimums (Android SDK 2.6.2 minSdk 23, MeticaDependencies.xml otherwise unchanged).
+  "2.46.1":
+    platforms: ["android"]
+    unity_min: "2021.3"
+    unity_max: ""
+    java_min: 11
+    java_max: ""
+    max_min: "8.0.1"
+    max_max: ""
+    android_api_min: 23
+    download_url: "https://github.com/meticalabs/metica-unity-package/releases/download/v2.46.1/MeticaSdk-2.46.1.unitypackage"
+    sha256: "e59c1f73a85329aa14a1830d558f82df854e46a2176d7d117d793e67bf9b2253"
+    released_at: "2026-12-15"
+    release_notes_url: "https://github.com/meticalabs/metica-unity-package/releases/tag/v2.46.1"
+    deprecated: false
+
   # 2.46.0 keeps the 2.45.6 minimums. With MAX plugin 8.6.6 it needs External Dependency Manager 1.2.189 or newer (release notes).
   "2.46.0":
     platforms: ["android"]
