@@ -443,6 +443,26 @@ ones grep gets wrong):
   no effect there; and, with `unresolved`, when the order can't be traced.
   `MeticaSdk.Ads.SetHasUserConsent` / `SetDoNotSell` are not part of this rule: they work before
   init and belong there (`privacy_before_init`).
+- `max_init_after_metica` — **behavioral, FAIL-capable** (project-wide). The MeticaSDK ads init starts
+  MAX itself. On the Metica route the game may call `MaxSdk.InitializeSdk()` at most once, and only in
+  the MeticaSDK init callback or later. That call is needed only for a format MeticaSDK does not have
+  (App Open): the MAX Unity plugin ignores its own calls until `MaxSdk.InitializeSdk()` has run.
+  Search `MaxSdk.InitializeSdk(` in the **whole project**, including Max wrapper files and scene
+  objects that never mention `MeticaSdk`. When MAX has already finished starting, MeticaSDK
+  does not set its user id on MAX, so ad revenue can no longer be matched to the user's group. When
+  MAX is still starting, the MeticaSDK init can wait forever and its callback never fires (seen on
+  iOS; Android waits the same way, without a time limit).
+  **FAIL** a call provably reachable on the Metica route before the init callback: ahead of
+  `MeticaSdk.Initialize`, after it without waiting for the callback, or from another file's startup
+  code. Cite the MAX call → the `Initialize` it races (≥2 evidence). **PASS** when the Metica route
+  has no such call, or one call in or after the callback. The baseline route (the false branch of
+  `MeticaAdService.UseMetica`) is exempt.
+  **ADVISORY** for a timeout fallback that starts MAX when the MeticaSDK init does not answer. Do not
+  tell the team to remove it; ask them to confirm that the timeout is long enough for a slow first
+  start and that the session stays on the MAX route when the MeticaSDK callback arrives late.
+  **ADVISORY** with `unresolved` when the order can't be traced. When the game code uses the AB
+  Assignment package, emit a single N/A PASS row: `ab_assignment_single_route` judges the MAX init there
+  with the same exceptions. When the package is installed but not used yet, judge this rule as usual.
 - `init_reentry_guarded` — **behavioral, FAIL-capable.** The code path that performs init +
   callback subscriptions (`MeticaAdsCallbacks.<Format>.On* +=`) must not be re-executable at
   runtime: each re-run re-subscribes every handler, and every subsequent callback then fires
@@ -482,6 +502,13 @@ ones grep gets wrong):
   effect on it, so ask the team to check on a device that the value is applied.
 - `max_api_unsupported` — for `kind=drop` rows (no Metica equivalent): same FAIL/ADVISORY
   model; `detail` advises removing the call or isolating it behind a Max-only path.
+- **App Open exemption** (both rules, on the Metica route): the one `MaxSdk.InitializeSdk()` that
+  `max_init_after_metica` accepts because it runs in or after the init callback, the App Open calls and
+  the `MaxSdkCallbacks.AppOpen.*` subscriptions that go with it. An App Open load that waits for
+  `MaxSdkCallbacks.OnSdkInitializedEvent` or `MaxSdk.IsInitialized()` after that call is **ADVISORY**:
+  the wait is not needed, the game can load App Open right after `MaxSdk.InitializeSdk()`.
+- **Timeout-fallback exemption** (both rules): MAX calls reachable only after a timeout fallback that
+  `max_init_after_metica` (or `ab_assignment_single_route`) reports as ADVISORY. Don't flag them again.
 - `MaxSdkUtils.*` (`kind=exempt`) is never flagged — stateless helpers, mix-safe.
 - **Switchable-coexistence exemption** (both rules): a Max call site reachable **only**
   under the false branch of a `MeticaAdService.UseMetica` switch (or the cosmetically
@@ -531,7 +558,7 @@ When the scan's `mode` is `unknown`, read the `SetAssignmentMode` argument and t
 - `ab_assignment_initialized` - `ABAssignment.Initialize(` is called once at app start (a `RuntimeInitializeOnLoadMethod`, or the first bootstrap) with the same app id and API key as `MeticaInitConfig`. **FAIL** when the package's API is used but `Initialize` is never called (events stay queued on the device), or when its app id differs from the one given to MeticaSDK.
 - `ab_assignment_decision_timing` - **behavioral, FAIL-capable**. The first read of `ABAssignment.Current`, the first `TagPlacement` and the first `ReportAdsInit` are reachable only from the game's ads start, after the Remote Config result was reported. **PASS** when the first read is rooted in the game's ads start (a user action, a later scene) or is reached only after the consent flow completes, even when that chain starts in a `RuntimeInitializeOnLoadMethod` and the consent step completes without a user action on later launches (rule 3 of the reference): the package then leaves at most that one session unassigned if Firebase answers late, which is its designed behaviour, so no explicit wait on the report is required. **FAIL** when one of them runs synchronously in startup code (`Awake` / `Start` of the first scene, a `RuntimeInitializeOnLoadMethod`, a static initializer) with no asynchronous step before it; **ADVISORY** when only another asynchronous step (a frame wait, an awaited Firebase init) separates it from startup, or when the entry point cannot be traced.
 - `ab_assignment_remote_config_reported` - **behavioral, FAIL-capable** (automatic mode). `ReportRemoteConfig` is reached on the three Remote Config outcomes - fetch failed (the fetch task faulted, was cancelled, or `LastFetchStatus` is not `Success`), activation failed (the activate task faulted or was cancelled) and success - the value is passed only when its source is the server, and no in-app default sets `metica_assignment`. Paths before the fetch starts (for example a failed Firebase dependency check) are outside this rule: the package records a timeout for them itself. **FAIL** when no `ReportRemoteConfig` call exists (no device is ever assigned), when a success path passes a value that is not from the server, or when `SetDefaultsAsync` data includes `metica_assignment`; **ADVISORY** when the fetch-failed or activation-failed outcome is unreported.
-- `ab_assignment_single_route` - **behavioral, FAIL-capable**. The MeticaSDK ads init (`MeticaSdk.Initialize` / `InitializeAsync`, the init that takes a `MeticaMediationInfo`) and the game's own MAX init sit on opposite branches of the decision (`RunMetica`, or a `MeticaAdService.UseMetica` switch assigned from it), in one build. An analytics-only init (`MeticaSdk.InitializeAnalytics`, or `MeticaSdk.Initialize` with a `null` `MeticaMediationInfo`) for every player before the decision is fine: it does not start MAX. **FAIL** when the MeticaSDK ads init is reachable without the decision, when `MaxSdk.InitializeSdk` is reachable on the Metica route, when the route is picked by a compile-time `#if`, or when the switch is never assigned from the decision.
+- `ab_assignment_single_route` - **behavioral, FAIL-capable**. The MeticaSDK ads init (`MeticaSdk.Initialize` / `InitializeAsync`, the init that takes a `MeticaMediationInfo`) and the game's own MAX init sit on opposite branches of the decision (`RunMetica`, or a `MeticaAdService.UseMetica` switch assigned from it), in one build. An analytics-only init (`MeticaSdk.InitializeAnalytics`, or `MeticaSdk.Initialize` with a `null` `MeticaMediationInfo`) for every player before the decision is fine: it does not start MAX. **FAIL** when the MeticaSDK ads init is reachable without the decision, when `MaxSdk.InitializeSdk` is reachable on the Metica route (two exceptions, the same as in `max_init_after_metica`: one call in or after the MeticaSDK init callback for App Open is fine, and a timeout fallback to MAX is **ADVISORY**), when the route is picked by a compile-time `#if`, or when the switch is never assigned from the decision.
 - `ab_assignment_user_id_known` - **behavioral, FAIL-capable**. Every user id reaching `MeticaInitConfig` or `MaxSdk.SetUserId` is one the package knows ("The user id rule"). List every `MeticaInitConfig(`, `MaxSdk.SetUserId(` and `MaxSdk.InitializeSdk(` in game code and studio wrappers, then run each check below and emit one FAIL row per check that fails:
   1. **MAX route id before init.** On the MAX route, a `MaxSdk.SetUserId` runs before `MaxSdk.InitializeSdk()` on every path. A call only in `OnSdkInitializedEvent`, after the init, or on the Metica route does not count. Fix: `MaxSdk.SetUserId(<id the Metica route gives MeticaInitConfig>)` in game code, on the line before the call that starts MAX (the call into the wrapper when a wrapper starts it). The Metica route needs no `MaxSdk.SetUserId`: MeticaSDK sets the MAX user id itself.
   2. **No null id on the Metica route.** A `null` / empty `MeticaInitConfig` user id FAILs unless `MeticaInitResponse.UserId` is reported back. A `null` id is not a valid setting under this rule, even though `user_id_not_test_value` passes it.

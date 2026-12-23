@@ -58,7 +58,7 @@ MeticaSdk 2.4.0 covers the core ad lifecycle (load/show/destroy) for banners, MR
 
 | MaxSdk | MeticaSdk | Notes |
 |--------|-----------|-------|
-| `MaxSdk.InitializeSdk(string[] adUnitIds = null)` | `MeticaSdk.Initialize(MeticaInitConfig, MeticaMediationInfo?, Action<MeticaInitResponse>?)` | MeticaSdk requires explicit config object with ApiKey/AppId/UserId; supports inline callback instead of static event; also has `InitializeAsync` returning `Task<MeticaInitResponse>` |
+| `MaxSdk.InitializeSdk(string[] adUnitIds = null)` | `MeticaSdk.Initialize(MeticaInitConfig, MeticaMediationInfo?, Action<MeticaInitResponse>?)` | MeticaSdk requires explicit config object with ApiKey/AppId/UserId; supports inline callback instead of static event; also has `InitializeAsync` returning `Task<MeticaInitResponse>`. It starts MAX itself: call `MaxSdk.InitializeSdk()` only for a format MeticaSdk lacks (App Open), once, in the init callback or later |
 | `MaxSdk.IsInitialized()` | `MeticaSdk.Ads.Max.IsSuccessfullyInitialized()` | Available via the Max sub-accessor; throws on Android before `MeticaSdk.Initialize` has been called |
 | `MaxSdk.Version` | `MeticaSdk.Version` | Direct equivalent |
 | `MaxSdk.SetUserId(string)` | `MeticaInitConfig.UserId` | Set at initialization time via config object |

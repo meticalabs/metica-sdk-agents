@@ -40,7 +40,7 @@
 # ============================================================================
 # Initialization
 # ============================================================================
-MaxSdk.InitializeSdk(	-	drop	Metica owns the AppLovinSdk init; the integrator's own InitializeSdk call must be removed.
+MaxSdk.InitializeSdk(	-	drop	MeticaSdk.Initialize starts MAX itself, so remove the call. Only a game that keeps a format MeticaSdk lacks (App Open) calls it, once, in the MeticaSdk.Initialize callback or later. When MAX has already finished starting, MeticaSDK does not set its user id on MAX. When MAX is still starting, the MeticaSDK init can wait forever (seen on iOS; Android waits the same way).
 MaxSdk.IsInitialized(	MeticaSdk.Ads.Max.IsSuccessfullyInitialized	rename	Throws on Android before MeticaSdk.Initialize has been called. To test whether init is done, keep a flag set in the MeticaSdk.Initialize callback.
 MaxSdk.SetUserId(	MeticaInitConfig.UserId (set at init time)	signature-change	UserId moves into MeticaInitConfig constructor — not a runtime setter.
 MaxSdk.Version	MeticaSdk.Version	rename
@@ -113,7 +113,7 @@ MaxSdk.SetRewardedAdLocalExtraParameter(	MeticaSdk.Ads.SetRewardedAdLocalExtraPa
 # ============================================================================
 # App Open Ads — NOT SUPPORTED by MeticaSdk
 # ============================================================================
-MaxSdk.LoadAppOpenAd(	-	drop	App Open Ads not supported in MeticaSdk 2.4.0. Remove or keep in a Max-only path.
+MaxSdk.LoadAppOpenAd(	-	drop	App Open Ads not supported in MeticaSdk 2.4.0. Remove, or keep on MAX: on the Metica route call MaxSdk.InitializeSdk() once in the MeticaSdk.Initialize callback, then load.
 MaxSdk.IsAppOpenAdReady(	-	drop	App Open Ads not supported.
 MaxSdk.ShowAppOpenAd(	-	drop	App Open Ads not supported.
 MaxSdk.SetAppOpenAdExtraParameter(	-	drop	App Open Ads not supported.
