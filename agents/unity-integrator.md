@@ -173,7 +173,7 @@ Found MeticaSDK <detected>; target is <target>. This is an upgrade, not a fresh 
 
 After a git snapshot I'll swap the package (clean-import the target) and migrate your
 integration code in place — the plan lists the exact deltas (e.g. SmartFloors.IsSuccess →
-IsForcedHoldout). New-optional capabilities (CMP flow, revenue-callback delivery mode) are
+!IsForcedHoldout). New-optional capabilities (CMP flow, revenue-callback delivery mode) are
 surfaced as suggestions for your existing code, not auto-applied (fresh codegen, when there's no
 existing integration to migrate, does apply the matched revenue-callback delivery mode).
 ```
@@ -598,7 +598,7 @@ bash "$PLUGIN_DIR/scripts/download-metica-sdk.sh" --project="$PROJECT" --version
 
 **(b) Migrate the existing integration code** per `references/metica-sdk-migration.md` (the `<DETECTED_SDK> → <TARGET_SDK>` section is the source of truth for which symbols changed). For each symbol the existing code uses:
 
-- **obsoleted** (e.g. `MeticaSmartFloors.IsSuccess` → `IsForcedHoldout` / `UserGroup`) and **signature-changed** rows → rewrite the call site with an anchor re-check (re-read the file immediately before editing; refuse if it changed on disk — same discipline as the Step 6.5 autofix loop). Edit existing files only; create no net-new files.
+- **obsoleted** (e.g. `MeticaSmartFloors.IsSuccess` → `!IsForcedHoldout`, negated because the meaning is inverted; surface a read that chooses ad logic, it needs `UserGroup`) and **signature-changed** rows → rewrite the call site with an anchor re-check (re-read the file immediately before editing; refuse if it changed on disk — same discipline as the Step 6.5 autofix loop). Edit existing files only; create no net-new files.
 - **new-optional** rows (CMP flow, `InitializeAnalytics`, `MeticaAds.RevenueCallbackDelivery`, `LevelPlay`) → **do not auto-apply** to existing hand-rolled code. Collect them as suggestions for the Step 7 report — especially `RevenueCallbackDelivery` (set before `MeticaSdk.Initialize`), the recommended ≥2.4.2 way to keep a fullscreen 3PA revenue forwarder from being lost on app-close-mid-ad; pick the mode per the delivery-mode rule in `references/3pa-forwarders.md`. (Fresh codegen applies it automatically via the `__REVENUE_DELIVERY__` token.)
 - **unchanged** / **behavior-changed** rows → no edit; note any behavior change (e.g. idempotent re-init) in the report if it affects the existing code.
 
@@ -981,7 +981,7 @@ Run the loop on `status: FAIL`, **max 3 iterations**:
 
 `*_show_ready_guard`, `*_show_after_init`, `*_load_after_init`, `load_dedup_flag_wedge`, `format_path_symmetry`, `holdout_matches_baseline`, `dead_code_signal`, `metica_deprecated_api`, and `revenue_callback_subscribed` are `ADVISORY`, and `compiles_cleanly` is `WARN` when the compile is skipped (no Unity located / `METICA_SKIP_COMPILE=1`) or could not complete — none of these are `FAIL`, so they take no action and never affect status.
 
-`metica_deprecated_api` (leftover use of an obsoleted/signature-changed Metica symbol after an upgrade) is advisory because obsolete symbols still compile. During an upgrade the integrator already migrates these in **Step 5(b)** — autofix direct renames (e.g. `IsSuccess` → `IsForcedHoldout`), surface semantic signature changes. A `metica_deprecated_api` ADVISORY still present after the loop is a symbol the migration deliberately left (a signature change needing judgment, or out of the upgrade's scope) — clean up a direct rename in place with an anchor re-check, otherwise surface it in Step 7 with the replacement from the migration map.
+`metica_deprecated_api` (leftover use of an obsoleted/signature-changed Metica symbol after an upgrade) is advisory because obsolete symbols still compile. During an upgrade the integrator already migrates these in **Step 5(b)** — autofix the replacements the migration map spells out (e.g. `IsSuccess` → `!IsForcedHoldout`), surface semantic signature changes and any `IsSuccess` read that chooses ad logic (it needs `UserGroup`). A `metica_deprecated_api` ADVISORY still present after the loop is a symbol the migration deliberately left (a signature change needing judgment, or out of the upgrade's scope) — clean up a direct rename in place with an anchor re-check, otherwise surface it in Step 7 with the replacement from the migration map.
 
 2. **Anchor re-check before every autofix edit:** re-read the target file and confirm the line the validator reported still matches. On mismatch (file changed on disk / open in an editor), **do not retry the write** — surface the suggested patch + `file:line` for manual application and log the refusal. Surface, never retry.
 
@@ -1025,7 +1025,7 @@ Lead the summary with the upgrade outcome:
 Upgraded MeticaSDK <DETECTED_SDK> → <TARGET_SDK>.
   Package: clean-swapped and imported (or: placed in Assets/ — import in Unity, then re-run validation).
   Code migrations applied (see .metica-integration.log):
-  - <file>:<line>  MeticaSmartFloors.IsSuccess → IsForcedHoldout
+  - <file>:<line>  MeticaSmartFloors.IsSuccess → !IsForcedHoldout
   Resolved by this upgrade:
   - MET-11632 (IL2CPP + managed stripping → forced HOLDOUT) is fixed at ≥2.4.2; the
     compat-checker managed_stripping WARN no longer applies.

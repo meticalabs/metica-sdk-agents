@@ -178,7 +178,7 @@ ones grep gets wrong):
   **group**, never second-guess what comes back; when per-format routing is needed, key on the
   ad format / callback source, not on id equality with the requested unit. **PASS** when the
   returned id is only logged/attributed (no gating branch) or never compared. **Group-aware branching**
-  (`response.SmartFloors.UserGroup` / `IsForcedHoldout` driving load/show strategy) is the
+  (`response.SmartFloors.UserGroup` driving load/show strategy) is the
   sanctioned pattern and is **not** flagged by this rule. Cite the comparison → the ad-control
   branch it gates (≥2 evidence). `ADVISORY` with `unresolved` when the flow can't be traced —
   never a blind FAIL.
@@ -238,7 +238,7 @@ ones grep gets wrong):
   When a branch on `response.SmartFloors.UserGroup` / `.IsForcedHoldout` (or a stored copy)
   **gates ad loading/showing**, **FAIL** if any group is left with **no reachable
   `Load*`/`Show*` path** — e.g. `if (IsForcedHoldout) StartAdLoading();` with no `else` starves
-  the trial group of ads (the no-ads-for-trial regression the old analytics-only rule guarded).
+  the trial group (and every normal holdout user) of ads (the no-ads-for-trial regression the old analytics-only rule guarded).
   **PASS** when every group's branch reaches an ad-load path (holdout waterfall + trial single
   call). This rule checks **branch completeness**, not which strategy each group uses; it does not
   fire when the group is only logged/attributed (no ad-control branch). Cite the group read →
@@ -265,7 +265,9 @@ ones grep gets wrong):
   (artificial delays, retry/backoff shape), reload-on-hidden, show gating, callback
   subscriptions and handling, revenue forwarding, and placement/ad-unit usage — and surface each
   divergence: a holdout that doesn't behave like the baseline invalidates the trial-vs-holdout
-  comparison. `evidence` entries cite **working-tree files only** (the holdout path); reference
+  comparison. Ad logic that branches on `IsForcedHoldout` alone is always a divergence: normal holdout
+  users have `false` there and get the trial path, so the fix is to branch on `UserGroup`. A branch
+  that only logs or reports the fallback is fine. `evidence` entries cite **working-tree files only** (the holdout path); reference
   the tagged baseline in `reasoning` / `detail` as `pre-metica-integration:<path>:<line>`, never
   as an `evidence` entry (there is no working-tree line to confirm). A lead, not a proven
   defect — never FAIL. **PASS** when the holdout branch mirrors the baseline, or when no
@@ -504,7 +506,7 @@ or **signature-changed** at or below that version:
 - `metica_deprecated_api` — **ADVISORY** (obsoleted symbols still compile — `[Obsolete]` is a
   warning, not an error, so `compiles_cleanly` does not catch them; this is the only check that
   does). Emit one row per match with `detail` carrying the suggested replacement from the map (seed:
-  `MeticaSmartFloors.IsSuccess` → `IsForcedHoldout` / `UserGroup`). This is the validator's
+  `MeticaSmartFloors.IsSuccess` → `!IsForcedHoldout`, or `UserGroup` where it chooses ad logic). This is the validator's
   post-upgrade confirmation that no stale obsoleted usage remains. Emit a single PASS row when
   there are no matches.
 
