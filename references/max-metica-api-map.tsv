@@ -31,10 +31,11 @@
 #   the open paren so `MaxSdk.Load` doesn't accidentally match `MaxSdk.LoadBanner(`.
 # - A `MeticaSdk.Ads.Max.*` replacement works only once MeticaSdk.Initialize (with
 #   a MeticaMediationInfo) has been called. Before that the call throws on Android
-#   and does nothing on iOS (TrackEvent drops the event on both). A MAX setting the
-#   game makes before MaxSdk.InitializeSdk therefore moves into the init callback,
-#   before the first load. Exception: a key MAX reads only while it starts, such as
-#   `disable_b2b_ad_unit_ids`, has no effect there.
+#   and does nothing on iOS (TrackEvent drops the event on both). A startup
+#   `MaxSdk.SetExtraParameter(` / `MaxSdk.SetMuted(` therefore stays a direct MaxSdk
+#   call before MeticaSdk.Initialize: the MAX Unity plugin applies it without
+#   MaxSdk.InitializeSdk, and MAX reads some keys (such as
+#   `disable_b2b_ad_unit_ids`) only while it starts.
 # - Lines starting with `#` and blank lines are skipped by the loader.
 
 # ============================================================================
@@ -122,9 +123,9 @@ MaxSdk.SetAppOpenAdLocalExtraParameter(	-	drop	App Open Ads not supported.
 # ============================================================================
 # Settings / Configuration
 # ============================================================================
-MaxSdk.SetMuted(	MeticaSdk.Ads.Max.SetMuted	rename	Call it in the MeticaSdk.Initialize callback or later: before Initialize has been called it throws on Android and does nothing on iOS.
+MaxSdk.SetMuted(	MeticaSdk.Ads.Max.SetMuted	rename	For a call made after MeticaSdk.Initialize, such as a mute toggle: before Initialize has been called the Metica form throws on Android and does nothing on iOS. A startup call stays MaxSdk.SetMuted, before Initialize.
 MaxSdk.IsMuted(	MeticaSdk.Ads.Max.IsMuted	rename
-MaxSdk.SetExtraParameter(	MeticaSdk.Ads.Max.SetExtraParameter	rename	Global MAX param. Call it in the MeticaSdk.Initialize callback, before the first load: before Initialize has been called it throws on Android and does nothing on iOS. A key MAX reads only while it starts (such as disable_b2b_ad_unit_ids) has no effect there: do not move it, ask the team. Per-format goes through MeticaSdk.Ads.SetXxxExtraParameter.
+MaxSdk.SetExtraParameter(	MeticaSdk.Ads.Max.SetExtraParameter	rename	Global MAX param. For a call made after MeticaSdk.Initialize: before Initialize has been called the Metica form throws on Android and does nothing on iOS. A startup call stays MaxSdk.SetExtraParameter, before Initialize: a key MAX reads only while it starts (such as disable_b2b_ad_unit_ids) has no effect later. Per-format goes through MeticaSdk.Ads.SetXxxExtraParameter.
 MaxSdk.SetVerboseLogging(	MeticaSdk.SetLogEnabled	rename	Different surface — MeticaSdk.* (not .Ads.*).
 MaxSdk.ShowMediationDebugger(	MeticaSdk.Ads.Max.ShowMediationDebugger	rename
 MaxSdk.ShowCreativeDebugger(	-	drop	No MeticaSdk equivalent.
