@@ -1,9 +1,18 @@
 # SmartFloors user groups: group-aware ad control
 
 The Metica SmartFloors **user group** — `initResponse.SmartFloors.UserGroup` — is the single
-source of truth for **how the app runs its ad loading**. (`IsForcedHoldout` is a separate boolean
-flag on the same response, `true` for the holdout group; it's a convenience for the holdout-vs-not
-split, not part of the group value itself — branch on whichever the SDK version exposes.)
+source of truth for **how the app runs its ad loading**. `IsForcedHoldout` on the same response is
+not the group. It is `true` only when the SDK fell back to holdout because it had no usable config,
+neither from the network nor from its cache:
+
+| `UserGroup` | `IsForcedHoldout` | Meaning |
+|---|---|---|
+| `TRIAL` | `false` | trial user |
+| `HOLDOUT` | `false` | normal holdout user, assigned by Metica |
+| `HOLDOUT` | `true` | fallback: no usable config for this session |
+
+Use `UserGroup` for ad logic. A branch on `IsForcedHoldout` alone sends normal holdout users down the
+trial path. Use `IsForcedHoldout` only to report the fallback.
 Metica's own integration guidance directs integrators to branch ad-control logic on the group,
 and real shipped Metica integrations implement exactly this pattern. This doc records the
 sanctioned shape so the validator and the `ad-log-monitor` skill agree on what is expected
