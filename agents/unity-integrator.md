@@ -710,10 +710,11 @@ The user chose (Step 3) to keep the original Max path callable. Apply the **same
 - **Bootstrap — gate both ways.** Metica-with-MAX-mediation initializes MAX internally, so an ungated Max bootstrap would double-init MAX and double-fire callbacks:
 
   ```csharp
+  MaxSdk.SetExtraParameter(key, value);             // startup MAX settings stay above the switch: both routes need them
   if (MeticaAdService.UseMetica) {
       gameObject.AddComponent<MeticaAdService>();   // shape-specific construct/attach, as in replace mode
   } else {
-      MaxSdk.SetSdkKey(MaxSdkKey);                  // the original Max bootstrap, verbatim
+      MaxSdk.SetSdkKey(MaxSdkKey);                  // the rest of the original Max bootstrap, verbatim
       MaxSdk.InitializeSdk();
       MaxSdkCallbacks.Interstitial.OnAdLoadedEvent += OnInterLoaded;   // subscriptions MOVE here, not deleted
   }
@@ -723,7 +724,7 @@ The user chose (Step 3) to keep the original Max path callable. Apply the **same
 - **Method calls** — keep the original call verbatim as the `else`: `if (MeticaAdService.UseMetica) { _ads.ShowInterstitial(p); } else { MaxSdk.ShowInterstitial(id, p); }`. For wrapper-routed call sites the `else` keeps the original wrapper call (e.g. `AdManager.ShowInterstitial(...)`) — the wrapper-scoping rule is unchanged, and the generated adapter itself never references `MaxSdk.` (the template stays Metica-pure; the gate lives at the call sites). The preserve-surrounding-logic rule still applies: the gate wraps only the swapped call — frequency caps, cooldowns, and availability guards around it stay verbatim.
 - **`drop`-kind rows** — keep the original call in the `else` branch (there is nothing to route to on the Metica side); still list it in the Step 7 "Dropped — no Metica equivalent" section, noting it stays live on the Max path.
 - **Redundant `Load*` calls** — the "drop vs. preserve" rule above never fully deletes a call site in this mode: a `MaxSdk.Load*` that replace mode would drop as redundant is instead preserved verbatim as the `else` branch (with an empty/no-op `if` side when the Metica chain needs no game-side load) — the Max chain has no auto-load of its own, so deleting the call would leave `UseMetica=false` with no load trigger at all.
-- **Per-file re-scan** — surviving `MaxSdk.*` matches are expected in this mode: instead of expecting zero matches, confirm each survivor sits inside a `!UseMetica`-reachable branch.
+- **Per-file re-scan** — surviving `MaxSdk.*` matches are expected in this mode: instead of expecting zero matches, confirm each survivor sits inside a `!UseMetica`-reachable branch. The one exception is a startup `MaxSdk.SetExtraParameter` / `MaxSdk.SetMuted` that runs before `MeticaSdk.Initialize`: it stays above the switch, so never move it into the `else` branch.
 
 #### Refactor workflow
 
@@ -1212,7 +1213,7 @@ When validator returned **PASS**, the credential checks passed too — no extra 
 When **MaxSDK was present**, the report must also include:
 
 1. **Max-callsite outcome** — the integration mode (`replace` or `switchable`) and the files rewritten to call `MeticaAdService` directly (or, if the user declined, the inventory as an action checklist). List the MAX settings that stay as direct `MaxSdk.` calls before `MeticaSdk.Initialize`, each with its `file:line` and key. Under `switchable`, also state where the switch lives (`MeticaAdService.UseMetica`, default `true`) and that it is set once at startup — flipping mid-session requires a restart.
-2. **Orphaned Max** — if a dedicated Max-wrapper file (e.g. `AdManager.cs`) was left untouched per the wrapper-scoping rule, note that it is now unused by the rewritten call sites and is the user's to delete when ready. If it still calls `MaxSdk.InitializeSdk()`, say so first: that call must not run on the Metica route (`max_init_after_metica`). Also note that `Assets/MaxSdk/` and the AppLovin dependency can be removed once they confirm the swap works (the integrator does not remove them).
+2. **Orphaned Max** — if a dedicated Max-wrapper file (e.g. `AdManager.cs`) was left untouched per the wrapper-scoping rule, note that it is now unused by the rewritten call sites and is the user's to delete when ready. When it holds a startup MAX setting that still runs on the Metica route, say that the setting must move to the bootstrap file, before `MeticaSdk.Initialize`, before the wrapper is deleted. If it still calls `MaxSdk.InitializeSdk()`, say so first: that call must not run on the Metica route (`max_init_after_metica`). Also note that the MAX Unity plugin (`Assets/MaxSdk/` or its package) and the AppLovin dependency must stay: MeticaSDK compiles against the plugin and runs MAX, and the startup MAX settings call it.
 3. **Wrapper `MaxSdkCallbacks` subscription sites** — the wrapper-scoping rule leaves wrapper files read-only, including their `MaxSdkCallbacks.<Format>.On*Event +=` subscriptions. Those subscriptions stay live: when MeticaSDK runs MAX under the hood (`MeticaMediationInfo(MAX, …)`), the underlying `AppLovinSdk` instance fires events on every loaded ad, **including Metica-driven loads under a trial-routed user**, so each wrapper subscription's handler fires too. List every site found during Step 2 discovery (one bullet per `MaxSdkCallbacks.*Event +=` match in a wrapper file). Then add this guidance verbatim:
 
    ```

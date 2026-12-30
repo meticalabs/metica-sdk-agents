@@ -534,7 +534,7 @@ ones grep gets wrong):
   do **not** flag it; cite the gate (`if (MeticaAdService.UseMetica) … else <the Max call>`)
   as evidence on the rule's PASS row. Verify the gate by Reading the branch — never exempt
   on the `MAX_MODE` hint alone. An **ungated** Max call in a file that also references
-  `MeticaSdk.` keeps the FAIL model above (a rewrite that lost its gate, or a stray
+  `MeticaSdk.` and that no exemption above covers keeps the FAIL model above (a rewrite that lost its gate, or a stray
   ungated `MaxSdk.InitializeSdk()`, still surfaces).
   The false branch of the AB Assignment decision (`ABAssignment.Current.RunMetica` or a stored
   `AssignmentResult.RunMetica`, see `references/ab-assignment.md`) is the same sanctioned path:
